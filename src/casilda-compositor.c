@@ -226,89 +226,141 @@ static void casilda_compositor_wlr_init (CasildaCompositorPrivate *priv);
 static void casilda_compositor_set_bg_color (CasildaCompositor *compositor,
                                              GdkRGBA           *bg);
 
-static cairo_format_t
-_cairo_format_from_pixman_format (pixman_format_code_t pixman_format)
+#define FORMAT_UNSUPPORTED ((GdkMemoryFormat)-1)
+
+static GdkMemoryFormat
+_gdk_format_from_pixman_format (pixman_format_code_t pixman_format)
 {
+  /* Annoyingly, GDK's formats are literal while pixman's are endian-independent */
   switch (pixman_format)
     {
+    /* XXX: are those reversed on little-endian too? */
     case PIXMAN_rgba_float:
-      return CAIRO_FORMAT_RGBA128F;
+      return GDK_MEMORY_R32G32B32A32_FLOAT;
 
     case PIXMAN_rgb_float:
-      return CAIRO_FORMAT_RGB96F;
+      return GDK_MEMORY_R32G32B32_FLOAT;
 
     case PIXMAN_a8r8g8b8:
-      return CAIRO_FORMAT_ARGB32;
-
-    case PIXMAN_x2r10g10b10:
-      return CAIRO_FORMAT_RGB30;
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+      return GDK_MEMORY_B8G8R8A8;
+#else
+      return GDK_MEMORY_A8R8G8B8;
+#endif
 
     case PIXMAN_x8r8g8b8:
-      return CAIRO_FORMAT_RGB24;
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+      return GDK_MEMORY_B8G8R8X8;
+#else
+      return GDK_MEMORY_X8R8G8B8;
+#endif
+
+    case PIXMAN_a8b8g8r8:
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+      return GDK_MEMORY_R8G8B8A8;
+#else
+      return GDK_MEMORY_A8B8G8R8;
+#endif
+
+    case PIXMAN_x8b8g8r8:
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+      return GDK_MEMORY_R8G8B8X8;
+#else
+      return GDK_MEMORY_X8B8G8R8;
+#endif
+
+    case PIXMAN_r8g8b8a8:
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+      return GDK_MEMORY_A8B8G8R8;
+#else
+      return GDK_MEMORY_R8G8B8A8;
+#endif
+
+    case PIXMAN_r8g8b8x8:
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+      return GDK_MEMORY_X8B8G8R8;
+#else
+      return GDK_MEMORY_R8G8B8X8;
+#endif
+
+    case PIXMAN_r8g8b8:
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+      return GDK_MEMORY_B8G8R8;
+#else
+      return GDK_MEMORY_R8G8B8;
+#endif
+
+    case PIXMAN_b8g8r8:
+#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+      return GDK_MEMORY_R8G8B8;
+#else
+      return GDK_MEMORY_B8G8R8;
+#endif
 
     case PIXMAN_a8:
-      return CAIRO_FORMAT_A8;
-
-    case PIXMAN_a1:
-      return CAIRO_FORMAT_A1;
-
-    case PIXMAN_r5g6b5:
-      return CAIRO_FORMAT_RGB16_565;
+      return GDK_MEMORY_A8;
 
     default:
-      return CAIRO_FORMAT_INVALID;
+      return FORMAT_UNSUPPORTED;
     }
 
-  return CAIRO_FORMAT_INVALID;
+  return FORMAT_UNSUPPORTED;
+}
+
+static GdkTexture *
+wlr_pixman_texture_as_gdk (WlrTexture *texture)
+{
+  g_autoptr(GBytes) bytes = NULL;
+  GdkTexture *g_texture = NULL;
+  pixman_image_t *image = NULL;
+  GdkMemoryFormat format;
+
+  if (!(image = wlr_pixman_texture_get_image (texture)))
+    return NULL;
+
+  format = _gdk_format_from_pixman_format (pixman_image_get_format (image));
+
+  if (format == FORMAT_UNSUPPORTED) {
+    g_warning_once ("Unsupported texture format %x", format);
+    return NULL;
+  }
+
+  /* This is a memcpy, GBytes owns its data */
+  bytes = g_bytes_new ((gpointer) pixman_image_get_data (image),
+                       pixman_image_get_stride (image) * pixman_image_get_height (image));
+
+  g_texture = gdk_memory_texture_new (pixman_image_get_width (image),
+                                      pixman_image_get_height (image),
+                                      format,
+                                      bytes,
+                                      pixman_image_get_stride (image));
+
+  return g_texture;
 }
 
 static void
-casilda_compositor_draw (GtkDrawingArea   *area G_GNUC_UNUSED,
-                         cairo_t          *cr,
-                         G_GNUC_UNUSED int width,
-                         G_GNUC_UNUSED int height,
-                         gpointer          user_data)
+casilda_compositor_draw (CasildaCompositorPrivate *priv)
 {
-  CasildaCompositorPrivate *priv = GET_PRIVATE (user_data);
   struct wlr_scene_output *scene_output = priv->scene_output;
 
-  g_autoptr(WlrTexture) texture = NULL;
-  g_autoptr(cairo_surface_t) surface = NULL;
-  pixman_image_t *image = NULL;
-  cairo_format_t format;
-  struct timespec now;
+  g_autoptr(GdkTexture) texture = NULL;
+  g_autoptr(WlrTexture) wlr_texture = NULL;
   g_auto(WlrOutputState) state = {0, };
+  struct timespec now;
 
   wlr_output_state_init (&state);
 
   if (!wlr_scene_output_build_state (scene_output, &state, NULL))
     return;
 
-  if (!(texture = wlr_texture_from_buffer (priv->renderer, state.buffer)))
+  if ((state.committed & WLR_OUTPUT_STATE_BUFFER) == 0)
     return;
 
-  if (!(image = wlr_pixman_texture_get_image (texture)))
-    return;
+  wlr_texture = wlr_texture_from_buffer (priv->renderer, state.buffer);
+  if (wlr_texture != NULL)
+    texture = wlr_pixman_texture_as_gdk (wlr_texture);
 
-  format = _cairo_format_from_pixman_format (pixman_image_get_format (image));
-
-  if (format == CAIRO_FORMAT_INVALID)
-    return;
-
-  surface = cairo_image_surface_create_for_data ((gpointer) pixman_image_get_data (image),
-                                                 format,
-                                                 pixman_image_get_width (image),
-                                                 pixman_image_get_height (image),
-                                                 pixman_image_get_stride (image));
-
-  /* Use buffer as source and blit */
-  cairo_set_source_surface (cr, surface, 0, 0);
-  cairo_paint (cr);
-
-  /* TODO: try using a dmabuf
-   * https://docs.gtk.org/gdk4/method.DmabufTextureBuilder.set_update_region.html
-   */
-
+  gtk_picture_set_paintable (GTK_PICTURE (priv->widget), GDK_PAINTABLE (texture));
   wlr_output_commit_state (scene_output->output, &state);
 
   clock_gettime (CLOCK_MONOTONIC, &now);
@@ -339,7 +391,7 @@ on_casilda_compositor_output_frame (struct wl_listener *listener,
       gdk_frame_clock_begin_updating (priv->frame_clock);
     }
 
-  gtk_widget_queue_draw (priv->widget);
+  casilda_compositor_draw (priv);
 }
 
 static void
@@ -1255,7 +1307,7 @@ casilda_compositor_constructed (GObject *object)
 {
   CasildaCompositorPrivate *priv = GET_PRIVATE (object);
 
-  priv->widget = gtk_drawing_area_new ();
+  priv->widget = gtk_picture_new ();
   gtk_widget_set_parent (priv->widget, GTK_WIDGET (object));
   gtk_widget_set_focusable (priv->widget, TRUE);
 
@@ -1272,10 +1324,6 @@ casilda_compositor_constructed (GObject *object)
   casilda_compositor_keyboard_init (priv);
 
   casilda_compositor_reset_pointer_mode (priv);
-
-  gtk_drawing_area_set_draw_func (GTK_DRAWING_AREA (priv->widget),
-                                  casilda_compositor_draw,
-                                  object, NULL);
 
   priv->wl_source = casilda_wayland_source_new (priv->wl_display);
   g_source_attach (priv->wl_source, NULL);
