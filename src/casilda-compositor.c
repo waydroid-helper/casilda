@@ -153,6 +153,7 @@ typedef struct
   struct wl_listener on_frame;
   struct wl_listener on_request_cursor;
   struct wl_listener on_cursor_surface_commit;
+  struct wl_listener on_buffer_destroy;
   gint               hotspot_x;
   gint               hotspot_y;
   GdkPixbuf         *cursor_gdk_pixbuf;
@@ -339,6 +340,15 @@ wlr_pixman_texture_as_gdk (WlrTexture *texture)
 }
 
 static void
+handle_buffer_destroy (struct wl_listener *listener,
+                       G_GNUC_UNUSED void *data)
+{
+  CasildaCompositorPrivate *priv = wl_container_of (listener, priv, on_buffer_destroy);
+
+  gtk_picture_set_paintable (GTK_PICTURE(priv->widget), NULL);
+}
+
+static void
 casilda_compositor_draw (CasildaCompositorPrivate *priv)
 {
   struct wlr_scene_output *scene_output = priv->scene_output;
@@ -359,6 +369,9 @@ casilda_compositor_draw (CasildaCompositorPrivate *priv)
   wlr_texture = wlr_texture_from_buffer (priv->renderer, state.buffer);
   if (wlr_texture != NULL)
     texture = wlr_pixman_texture_as_gdk (wlr_texture);
+
+  priv->on_buffer_destroy.notify = handle_buffer_destroy;
+  wl_signal_add (&state.buffer->events.destroy, &priv->on_buffer_destroy);
 
   gtk_picture_set_paintable (GTK_PICTURE (priv->widget), GDK_PAINTABLE (texture));
   wlr_output_commit_state (scene_output->output, &state);
