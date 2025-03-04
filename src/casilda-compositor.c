@@ -23,6 +23,7 @@
  * SPDX-License-Identifier: LGPL-2.1-only
  */
 
+#define _POSIX_C_SOURCE 199309L /* clock_gettime */
 #define WLR_USE_UNSTABLE 1
 #define G_LOG_DOMAIN "Casilda"
 
