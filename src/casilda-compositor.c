@@ -156,7 +156,6 @@ typedef struct
   struct wl_listener on_buffer_destroy;
   gint               hotspot_x;
   gint               hotspot_y;
-  GdkPixbuf         *cursor_gdk_pixbuf;
   GdkTexture        *cursor_gdk_texture;
   GdkCursor         *cursor_gdk_cursor;
 
@@ -459,7 +458,6 @@ casilda_composite_reset_cursor (CasildaCompositorPrivate *priv)
 
   g_clear_object (&priv->cursor_gdk_cursor);
   g_clear_object (&priv->cursor_gdk_texture);
-  g_clear_object (&priv->cursor_gdk_pixbuf);
 
   casilda_composite_cursor_handler_remove (priv);
 }
@@ -990,61 +988,26 @@ on_key_controller_modifiers (G_GNUC_UNUSED GtkEventControllerKey *self,
 }
 
 static void
-_on_pixbuf_destroy_notify (guchar *pixels, G_GNUC_UNUSED gpointer data)
-{
-  g_free (pixels);
-}
-
-static void
 cursor_handle_surface_commit (struct wl_listener *listener, void *data)
 {
   CasildaCompositorPrivate *priv = wl_container_of (listener, priv, on_cursor_surface_commit);
   struct wlr_surface *surface = data;
   WlrTexture *texture = NULL;
-  pixman_image_t *image = NULL;
-  gint height, stride;
 
   if (!(texture = wlr_surface_get_texture (surface)))
     return;
 
-  if (!(image = wlr_pixman_texture_get_image (texture)))
-    return;
+  priv->cursor_gdk_texture = wlr_pixman_texture_as_gdk (texture);
 
   priv->hotspot_x -= surface->current.dx;
   priv->hotspot_y -= surface->current.dy;
 
-  if (pixman_image_get_format (image) != PIXMAN_a8r8g8b8)
-    {
-      casilda_composite_reset_cursor (priv);
-      return;
-    }
-
-  height = pixman_image_get_height (image);
-  stride = pixman_image_get_stride (image);
-
-  /* Create a GdkPixbuf with a copy of surface data */
-  if(!(priv->cursor_gdk_pixbuf = gdk_pixbuf_new_from_data (
-         g_memdup2 (pixman_image_get_data (image), height * stride),
-         GDK_COLORSPACE_RGB,
-         TRUE,
-         8,
-         pixman_image_get_width (image),
-         height,
-         stride,
-         _on_pixbuf_destroy_notify,
-         NULL
-                                                          )))
-    return;
-
-  /* Create texture from pixbuf */
-  if (!(priv->cursor_gdk_texture = gdk_texture_new_for_pixbuf (priv->cursor_gdk_pixbuf)))
-    return;
-
   /* Finally create cursor from texture */
-  priv->cursor_gdk_cursor = gdk_cursor_new_from_texture (priv->cursor_gdk_texture,
-                                                         priv->hotspot_x,
-                                                         priv->hotspot_y,
-                                                         NULL);
+  if (priv->cursor_gdk_texture != NULL)
+    priv->cursor_gdk_cursor = gdk_cursor_new_from_texture (priv->cursor_gdk_texture,
+                                                           priv->hotspot_x,
+                                                           priv->hotspot_y,
+                                                           NULL);
 
   /* Set cursor */
   if (priv->cursor_gdk_cursor)
