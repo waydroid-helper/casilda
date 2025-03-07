@@ -91,6 +91,7 @@ typedef struct CasildaCompositorToplevel CasildaCompositorToplevel;
 typedef struct
 {
   GtkWidget *widget;
+  GtkWidget *offload;
 
   /* wayland main loop integration */
   GSource *wl_source;
@@ -474,6 +475,7 @@ casilda_compositor_size_allocate (GtkWidget *widget, int w, int h, int b)
   struct wlr_output_state state;
 
   GTK_WIDGET_CLASS (casilda_compositor_parent_class)->size_allocate (widget, w, h, b);
+  gtk_widget_allocate (priv->offload, w, h, b, NULL);
   gtk_widget_allocate (priv->widget, w, h, b, NULL);
 
   /* Update background rectangle size */
@@ -1348,8 +1350,10 @@ casilda_compositor_constructed (GObject *object)
   CasildaCompositorPrivate *priv = GET_PRIVATE (object);
 
   priv->widget = gtk_picture_new ();
-  gtk_widget_set_parent (priv->widget, GTK_WIDGET (object));
   gtk_widget_set_focusable (priv->widget, TRUE);
+
+  priv->offload = gtk_graphics_offload_new (priv->widget);
+  gtk_widget_set_parent (priv->offload, GTK_WIDGET (object));
 
   /* Toplevel state */
   priv->toplevel_state = g_hash_table_new_full (g_str_hash,
@@ -1396,6 +1400,7 @@ casilda_compositor_finalize (GObject *object)
   g_clear_object (&priv->scroll_controller);
   g_clear_object (&priv->key_controller);
   g_clear_object (&priv->click_gesture);
+  g_clear_object (&priv->offload);
 
   priv->widget = NULL;
   casilda_composite_reset_cursor (priv);
@@ -1581,7 +1586,7 @@ xdg_toplevel_map (struct wl_listener *listener, G_GNUC_UNUSED void *data)
 
       if (state->fullscreen || state->maximized)
         {
-          GtkWidget *widget = toplevel->priv->widget;
+          GtkWidget *widget = toplevel->priv->offload;
 
           toplevel->old_state = *state;
 
