@@ -98,7 +98,8 @@ pkg.generate(
   filebase: 'casilda-' + api_version,
   version: meson.project_version(),
   subdirs: 'casilda',
-  requires: [ 'gtk4', 'wlroots-0.18' ],
+  requires: [ gtk4_dep ],
+  requires_private: [ wlroots_dep ],
   install_dir: get_option('libdir') / 'pkgconfig'
 )
 
