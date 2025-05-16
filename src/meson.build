@@ -8,7 +8,6 @@ casilda_sources = [
 casilda_headers = [
   'casilda.h',
   'casilda-compositor.h',
-  'casilda-wayland-source.h',
 ]
 
 version_conf = configuration_data()
