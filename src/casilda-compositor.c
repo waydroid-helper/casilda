@@ -403,7 +403,8 @@ handle_buffer_destroy (struct wl_listener *listener,
 {
   CasildaCompositorPrivate *priv = wl_container_of (listener, priv, on_buffer_destroy);
 
-  gtk_picture_set_paintable (GTK_PICTURE(priv->widget), NULL);
+  if (priv->widget)
+    gtk_picture_set_paintable (GTK_PICTURE(priv->widget), NULL);
 }
 
 static void
@@ -504,7 +505,7 @@ casilda_compositor_measure (GtkWidget      *widget,
 }
 
 static void
-casilda_composite_cursor_handler_remove (CasildaCompositorPrivate *priv)
+casilda_compositor_cursor_handler_remove (CasildaCompositorPrivate *priv)
 {
   if (priv->on_cursor_surface_commit.link.next)
     {
@@ -514,15 +515,13 @@ casilda_composite_cursor_handler_remove (CasildaCompositorPrivate *priv)
 }
 
 static void
-casilda_composite_reset_cursor (CasildaCompositorPrivate *priv)
+casilda_compositor_reset_cursor (CasildaCompositorPrivate *priv)
 {
   if (priv->widget)
     gtk_widget_set_cursor (priv->widget, NULL);
 
   g_clear_object (&priv->cursor_gdk_cursor);
   g_clear_object (&priv->cursor_gdk_texture);
-
-  casilda_composite_cursor_handler_remove (priv);
 }
 
 static void
@@ -798,7 +797,7 @@ casilda_compositor_handle_pointer_motion (CasildaCompositorPrivate *priv)
       toplevel = casilda_compositor_get_toplevel_at_pointer (priv, &surface, &sx, &sy);
 
       if (!toplevel)
-        casilda_composite_reset_cursor (priv);
+        casilda_compositor_reset_cursor (priv);
 
       if (surface)
         {
@@ -945,7 +944,7 @@ casilda_compositor_seat_pointer_notify (GtkGestureClick             *self,
     }
   else
     {
-      g_message ("%s unknown button %u", __func__, button);
+      g_warning ("%s unknown button %u", __func__, button);
       return;
     }
 
@@ -1057,7 +1056,9 @@ cursor_handle_surface_commit (struct wl_listener *listener, void *data)
   struct wlr_surface *surface = data;
   WlrTexture *texture = NULL;
 
-  if (!(texture = wlr_surface_get_texture (surface)))
+  texture = wlr_surface_get_texture (surface);
+
+  if (!texture)
     return;
 
   priv->cursor_gdk_texture = wlr_texture_as_gdk (texture, priv->gl_context, NULL, NULL);
@@ -1075,9 +1076,6 @@ cursor_handle_surface_commit (struct wl_listener *listener, void *data)
   /* Set cursor */
   if (priv->cursor_gdk_cursor)
     gtk_widget_set_cursor (priv->widget, priv->cursor_gdk_cursor);
-
-  /* Unlink handler */
-  casilda_composite_cursor_handler_remove (priv);
 }
 
 static void
@@ -1085,8 +1083,7 @@ on_seat_request_cursor (struct wl_listener *listener, void *data)
 {
   CasildaCompositorPrivate *priv = wl_container_of (listener, priv, on_request_cursor);
   struct wlr_seat_pointer_request_set_cursor_event *event = data;
-  struct wlr_seat_client *focused_client =
-    priv->seat->pointer_state.focused_client;
+  struct wlr_seat_client *focused_client = priv->seat->pointer_state.focused_client;
   struct wlr_surface *surface = event->surface;
 
   if (focused_client != event->seat_client)
@@ -1100,8 +1097,10 @@ on_seat_request_cursor (struct wl_listener *listener, void *data)
 
   wlr_surface_send_enter (surface, &priv->output);
 
+  casilda_compositor_reset_cursor(priv);
+
   /* We only keep track of the last cursor change */
-  casilda_composite_cursor_handler_remove (priv);
+  casilda_compositor_cursor_handler_remove (priv);
 
   /* Update cursor once the surface has been committed */
   wl_signal_add (&surface->events.commit, &priv->on_cursor_surface_commit);
@@ -1238,6 +1237,10 @@ casilda_pointer_mode_init (CasildaCompositorPrivate *priv)
   gtk_widget_add_controller (priv->widget, priv->motion_controller);
   gtk_widget_add_controller (priv->widget, priv->scroll_controller);
   gtk_widget_add_controller (priv->widget, GTK_EVENT_CONTROLLER (priv->click_gesture));
+
+  g_object_ref (priv->motion_controller);
+  g_object_ref (priv->scroll_controller);
+  g_object_ref (priv->click_gesture);
 }
 
 static void
@@ -1339,6 +1342,7 @@ G_GNUC_END_IGNORE_DEPRECATIONS
                     G_CALLBACK (on_key_controller_modifiers),
                     priv);
   gtk_widget_add_controller (priv->widget, priv->key_controller);
+  g_object_ref (priv->key_controller);
 }
 
 static void
@@ -1352,9 +1356,11 @@ casilda_compositor_constructed (GObject *object)
   CasildaCompositorPrivate *priv = GET_PRIVATE (object);
 
   priv->widget = gtk_picture_new ();
+  g_object_ref_sink (priv->widget);
   gtk_widget_set_focusable (priv->widget, TRUE);
 
   priv->offload = gtk_graphics_offload_new (priv->widget);
+  g_object_ref_sink (priv->offload);
   gtk_widget_set_parent (priv->offload, GTK_WIDGET (object));
 
   /* Toplevel state */
@@ -1383,6 +1389,27 @@ casilda_compositor_constructed (GObject *object)
 }
 
 static void
+casilda_compositor_dispose (GObject *object)
+{
+  CasildaCompositorPrivate *priv = GET_PRIVATE (object);
+
+  g_clear_object (&priv->motion_controller);
+  g_clear_object (&priv->scroll_controller);
+  g_clear_object (&priv->key_controller);
+  g_clear_object (&priv->click_gesture);
+  g_clear_object (&priv->widget);
+
+  gtk_widget_unparent(priv->offload);
+  g_clear_object (&priv->offload);
+
+  casilda_compositor_reset_cursor (priv);
+
+  g_clear_object (&priv->gl_context);
+
+  G_OBJECT_CLASS (casilda_compositor_parent_class)->dispose (object);
+}
+
+static void
 casilda_compositor_finalize (GObject *object)
 {
   CasildaCompositorPrivate *priv = GET_PRIVATE (object);
@@ -1398,15 +1425,6 @@ casilda_compositor_finalize (GObject *object)
     }
   g_clear_pointer (&priv->socket, g_free);
 
-  g_clear_object (&priv->motion_controller);
-  g_clear_object (&priv->scroll_controller);
-  g_clear_object (&priv->key_controller);
-  g_clear_object (&priv->click_gesture);
-  g_clear_object (&priv->offload);
-
-  priv->widget = NULL;
-  casilda_composite_reset_cursor (priv);
-
   wl_display_destroy_clients (priv->wl_display);
 
   wlr_keyboard_finish (&priv->keyboard);
@@ -1418,8 +1436,6 @@ casilda_compositor_finalize (GObject *object)
   wl_display_destroy (priv->wl_display);
 
   g_source_destroy (priv->wl_source);
-
-  /* g_clear_object (&priv->gl_context); XXX: makes wlroots log an eglDestroyContext error */
 
   G_OBJECT_CLASS (casilda_compositor_parent_class)->finalize (object);
 }
@@ -1517,6 +1533,7 @@ casilda_compositor_class_init (CasildaCompositorClass *klass)
   GtkWidgetClass *widget_class = GTK_WIDGET_CLASS (klass);
 
   object_class->constructed = casilda_compositor_constructed;
+  object_class->dispose = casilda_compositor_dispose;
   object_class->finalize = casilda_compositor_finalize;
   object_class->set_property = casilda_compositor_set_property;
   object_class->get_property = casilda_compositor_get_property;
@@ -1914,6 +1931,8 @@ G_GNUC_END_IGNORE_DEPRECATIONS
     return NULL;
 
   priv->gl_context = gdk_display_create_gl_context (g_display, &error);
+  g_object_ref_sink(priv->gl_context);
+
   if (error != NULL)
     {
       g_warning ("Failed to create GL context: %s", error->message);
