@@ -1271,6 +1271,7 @@ casilda_compositor_keyboard_init (CasildaCompositorPrivate *priv)
 #if defined(GDK_WINDOWING_X11) && defined(HAVE_X11_XCB)
   if (GDK_IS_X11_DEVICE_XI2 (gkeyboard))
     {
+G_GNUC_BEGIN_IGNORE_DEPRECATIONS
       struct xkb_context *context = xkb_context_new (XKB_CONTEXT_NO_FLAGS);
       Display *dpy = gdk_x11_display_get_xdisplay (GDK_X11_DISPLAY (gdisplay));
 
@@ -1282,6 +1283,7 @@ casilda_compositor_keyboard_init (CasildaCompositorPrivate *priv)
                                              XGetXCBConnection (dpy),
                                              gdk_x11_device_get_id (gkeyboard));
       xkb_context_unref (context);
+G_GNUC_END_IGNORE_DEPRECATIONS
     }
 #endif
 
@@ -1897,8 +1899,9 @@ create_gles_renderer (CasildaCompositorPrivate *priv)
 #if defined(GDK_WINDOWING_X11) && defined(HAVE_X11_XCB)
   if (GDK_IS_X11_DISPLAY (g_display))
     {
+G_GNUC_BEGIN_IGNORE_DEPRECATIONS
       egl_display = eglGetDisplay ((EGLNativeDisplayType) gdk_x11_display_get_xdisplay (g_display));
-
+G_GNUC_END_IGNORE_DEPRECATIONS
       if (egl_display == NULL)
         {
           g_warning ("failed to get X11 EGL display");
