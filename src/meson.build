@@ -79,6 +79,7 @@ casilda_lib = shared_library('casilda-' + api_version,
   soversion: api_version.split('.')[0],
   dependencies: casilda_deps,
   c_args: lib_c_args,
+  link_args : '-lm',
   install: true,
 )
 
