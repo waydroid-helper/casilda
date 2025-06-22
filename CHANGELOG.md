@@ -7,6 +7,25 @@ packaging changes like new dependencies or build system changes.
 Casilda used even/odd minor numbers to differentiate between stable and
 development releases.
 
+## 0.9.0
+
+2025-06-22 - Native rendering Release!
+
+ - Fix rendering glitch on resize
+ - Do not use wlr scene layout
+ - Render windows and popups directly in snapshot()
+ - Position windows on center of widget
+ - Position transient windows on center of parent
+ - Fix unmaximize
+
+### Issues
+
+ - #11 "Resource leak causing crash with dmabuf"
+ - #3 " Unmaximize not working properly"
+
+## Packagin
+
+ - Do not install private header casilda-wayland-source.h
 
 ## 0.3.0
 
