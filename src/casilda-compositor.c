@@ -186,6 +186,7 @@ struct CasildaCompositorToplevel
   CasildaCompositorPrivate *priv;
   struct wlr_xdg_toplevel  *xdg_toplevel;
   gboolean needs_update;
+  GdkTexture *texture;
 
   GList *toplevels;
   GList *popups;
@@ -219,6 +220,7 @@ typedef struct _CasildaCompositorPopup
 
   struct wlr_xdg_popup *xdg_popup;
   gboolean needs_update;
+  GdkTexture *texture;
 
   GList *popups;
 
@@ -241,7 +243,6 @@ G_DEFINE_TYPE_WITH_PRIVATE (CasildaCompositor, casilda_compositor, GTK_TYPE_WIDG
 
 
 static void casilda_compositor_wlr_init (CasildaCompositorPrivate *priv);
-static void casilda_compositor_toplevel_check_update (CasildaCompositorToplevel *toplevel);
 static void casilda_compositor_toplevel_configure (CasildaCompositorToplevel *toplevel,
                                                    gint                       x,
                                                    gint                       y,
@@ -250,7 +251,7 @@ static void casilda_compositor_toplevel_configure (CasildaCompositorToplevel *to
 
 #define FORMAT_UNSUPPORTED ((GdkMemoryFormat)-1)
 
-static GdkMemoryFormat
+static inline GdkMemoryFormat
 _gdk_format_from_pixman_format (pixman_format_code_t pixman_format)
 {
   /* Annoyingly, GDK's formats are literal while pixman's are endian-independent */
@@ -322,11 +323,26 @@ _gdk_format_from_pixman_format (pixman_format_code_t pixman_format)
   return FORMAT_UNSUPPORTED;
 }
 
-static GdkTexture *
-wlr_gl_texture_as_gdk (WlrTexture *texture,
-                       GdkGLContext *gl_context,
-                       pixman_region32_t *damage,
-                       GdkTexture *prev)
+/* Literally the same type internally, but no public conversion API.. */
+static inline cairo_region_t *
+cairo_region_from_pixman (pixman_region32_t *pixman_region)
+{
+  cairo_region_t *region = cairo_region_create ();
+  const pixman_box32_t *rects = NULL;
+  int n_rects = 0;
+
+  rects = pixman_region32_rectangles (pixman_region, &n_rects);
+  for (int i = 0; i < n_rects; i++)
+    {
+      const pixman_box32_t *r = &rects[i];
+      cairo_region_union_rectangle (region, &(cairo_rectangle_int_t){ r->x1, r->y1, r->x2 - r->x1, r->y2 - r->y1 });
+    }
+
+  return region;
+}
+
+static inline GdkTexture *
+wlr_gl_texture_as_gdk (WlrTexture *texture, GdkGLContext *gl_context, pixman_region32_t *damage, GdkTexture *prev)
 {
   g_autoptr(GdkGLTextureBuilder) builder = gdk_gl_texture_builder_new();
   g_autoptr(GError) error = NULL;
@@ -340,30 +356,22 @@ wlr_gl_texture_as_gdk (WlrTexture *texture,
   gdk_gl_texture_builder_set_height (builder, texture->height);
 
   gdk_gl_texture_builder_set_update_texture (builder, prev);
-  if (damage != NULL) {
-    /* Literally the same type internally, but no public conversion API.. */
-    cairo_region_t *regions = cairo_region_create ();
-    int n_rects = 0;
-    pixman_box32_t *rects = pixman_region32_rectangles (damage, &n_rects);
-    for (int i = 0; i < n_rects; i++) {
-      cairo_region_union_rectangle (regions, &(cairo_rectangle_int_t){
-                                               .x = rects[i].x1,
-                                               .y = rects[i].y1,
-                                               .width = rects[i].x2 - rects[i].x1,
-                                               .height = rects[i].y2 - rects[i].y1,
-                                             });
+
+  if (damage != NULL && pixman_region32_not_empty (damage))
+    {
+      cairo_region_t *region = cairo_region_from_pixman (damage);
+      gdk_gl_texture_builder_set_update_region (builder, region);
+      cairo_region_destroy (region);
     }
-    gdk_gl_texture_builder_set_update_region (builder, regions);
-  }
 
   return gdk_gl_texture_builder_build (builder, NULL, NULL);
 }
 
-static GdkTexture *
-wlr_pixman_texture_as_gdk (WlrTexture *texture)
+static inline GdkTexture *
+wlr_pixman_texture_as_gdk (WlrTexture *texture, pixman_region32_t *damage, GdkTexture *prev)
 {
+  g_autoptr(GdkMemoryTextureBuilder) builder = gdk_memory_texture_builder_new();
   g_autoptr(GBytes) bytes = NULL;
-  GdkTexture *g_texture = NULL;
   pixman_image_t *image = NULL;
   GdkMemoryFormat format;
 
@@ -372,46 +380,53 @@ wlr_pixman_texture_as_gdk (WlrTexture *texture)
 
   format = _gdk_format_from_pixman_format (pixman_image_get_format (image));
 
-  if (format == FORMAT_UNSUPPORTED) {
-    g_warning_once ("Unsupported texture format %x", format);
-    return NULL;
-  }
+  if (format == FORMAT_UNSUPPORTED)
+    {
+      g_warning_once ("Unsupported texture format %x", format);
+      return NULL;
+    }
 
-  /* This is a memcpy, GBytes owns its data */
-  bytes = g_bytes_new ((gpointer) pixman_image_get_data (image),
-                       pixman_image_get_stride (image) * pixman_image_get_height (image));
+  gint h = pixman_image_get_height (image);
+  gint stride = pixman_image_get_stride (image);
 
-  g_texture = gdk_memory_texture_new (pixman_image_get_width (image),
-                                      pixman_image_get_height (image),
-                                      format,
-                                      bytes,
-                                      pixman_image_get_stride (image));
+  gdk_memory_texture_builder_set_format (builder, format);
+  gdk_memory_texture_builder_set_width (builder, pixman_image_get_width (image));
+  gdk_memory_texture_builder_set_height (builder, h);
+  gdk_memory_texture_builder_set_stride (builder, stride);
+  gdk_memory_texture_builder_set_update_texture (builder, prev);
 
-  return g_texture;
+  bytes = g_bytes_new_static (pixman_image_get_data (image), stride * h);
+  gdk_memory_texture_builder_set_bytes (builder, bytes);
+
+  if (damage != NULL && pixman_region32_not_empty (damage))
+    {
+      cairo_region_t *region = cairo_region_from_pixman (damage);
+      gdk_memory_texture_builder_set_update_region (builder, region);
+      cairo_region_destroy (region);
+    }
+
+  return gdk_memory_texture_builder_build (builder);
 }
 
 static GdkTexture *
-wlr_texture_as_gdk (WlrTexture *texture,
-                    GdkGLContext *gl_context,
-                    pixman_region32_t *damage,
-                    GdkTexture *prev)
+wlr_texture_as_gdk (WlrTexture *texture, GdkGLContext *gl_context, pixman_region32_t *damage, GdkTexture *prev)
 {
   if (wlr_texture_is_gles2 (texture))
     return wlr_gl_texture_as_gdk (texture, gl_context, damage, prev);
 
   if (wlr_texture_is_pixman (texture))
-    return wlr_pixman_texture_as_gdk (texture);
+    return wlr_pixman_texture_as_gdk (texture, damage, prev);
 
   return NULL;
 }
 
 static void
-texture_snapshot(GdkTexture *tex, GtkSnapshot *snapshot, gfloat scale, gint x, gint y)
+texture_snapshot (GdkTexture *tex, GtkSnapshot *snapshot, gfloat scale, gint x, gint y)
 {
   gint w, h;
 
-  w = gdk_texture_get_width(tex);
-  h = gdk_texture_get_height(tex);
+  w = gdk_texture_get_width (tex);
+  h = gdk_texture_get_height (tex);
 
   gtk_snapshot_save (snapshot);
   gtk_snapshot_translate (snapshot, &GRAPHENE_POINT_INIT (x, y));
@@ -421,15 +436,15 @@ texture_snapshot(GdkTexture *tex, GtkSnapshot *snapshot, gfloat scale, gint x, g
     h = h / scale;
   }
 
-  gdk_paintable_snapshot (GDK_PAINTABLE(tex), snapshot, w, h);
+  gdk_paintable_snapshot (GDK_PAINTABLE (tex), snapshot, w, h);
   gtk_snapshot_restore (snapshot);
 }
 
 static gboolean
-xdg_surface_get_data(struct wlr_xdg_surface *xdg_surface,
-                     struct wlr_surface **surface,
-                     struct wlr_texture **texture,
-                     struct wlr_box  *geometry)
+xdg_surface_get_data (struct wlr_xdg_surface *xdg_surface,
+                      struct wlr_surface **surface,
+                      struct wlr_texture **texture,
+                      struct wlr_box  *geometry)
 {
     if (!xdg_surface ||
         !(*surface = xdg_surface->surface) ||
@@ -477,8 +492,7 @@ casilda_compositor_snapshot_popup (CasildaCompositorPopup *popup,
   if (!popup->xdg_popup || xdg_surface_get_data(popup->xdg_popup->base, &psurface, &ptexture, &pbox))
     return;
 
-  /* TODO: try to reuse this texture object */
-  GdkTexture *tex = wlr_texture_as_gdk (ptexture, gl_context, NULL, NULL);
+  GdkTexture *tex = wlr_texture_as_gdk (ptexture, gl_context, &psurface->buffer_damage, popup->texture);
 
   gint popup_x = parent_x + popup->xdg_popup->current.geometry.x;
   gint popup_y = parent_y + popup->xdg_popup->current.geometry.y;
@@ -493,7 +507,7 @@ casilda_compositor_snapshot_popup (CasildaCompositorPopup *popup,
                          1, 0, 0);
   debug_snapshot_border (snapshot, popup_x, popup_y, pbox.width, pbox.height, 0, 1, 0);
 
-  g_object_unref(tex);
+  g_set_object (&popup->texture, tex);
 
   if (popup->needs_update)
     {
@@ -539,9 +553,7 @@ casilda_compositor_snapshot_toplevel (CasildaCompositorToplevel *toplevel,
       gtk_snapshot_push_color_matrix (snapshot, &matrix, &offset);
     }
 
-
-  /* FIXME: try to save this texture object */
-  GdkTexture *tex = wlr_texture_as_gdk (texture, gl_context, NULL, NULL);
+  GdkTexture *tex = wlr_texture_as_gdk (texture, gl_context, &surface->buffer_damage, toplevel->texture);
 
   texture_snapshot (tex, snapshot, scale, toplevel->x - tbox.x, toplevel->y - tbox.y);
 
@@ -553,7 +565,7 @@ casilda_compositor_snapshot_toplevel (CasildaCompositorToplevel *toplevel,
                         1, 0, 0);
   debug_snapshot_border(snapshot, toplevel->x, toplevel->y, tbox.width, tbox.height, 0, 1, 0);
 
-  g_object_unref(tex);
+  g_set_object (&toplevel->texture, tex);
 
   if (toplevel->needs_update)
     {
@@ -1965,6 +1977,8 @@ xdg_toplevel_destroy (struct wl_listener *listener, G_GNUC_UNUSED void *data)
   g_list_free (toplevel->toplevels);
   g_list_free (toplevel->popups);
 
+  g_clear_object (&toplevel->texture);
+
   g_free (toplevel);
 }
 
@@ -2147,6 +2161,8 @@ xdg_popup_destroy (struct wl_listener *listener, G_GNUC_UNUSED void *data)
   wl_list_remove (&popup->destroy.link);
 
   g_list_free (popup->popups);
+
+  g_clear_object (&popup->texture);
 
   g_free (popup);
 }
