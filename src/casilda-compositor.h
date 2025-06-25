@@ -31,3 +31,15 @@
 G_DECLARE_FINAL_TYPE (CasildaCompositor, casilda_compositor, CASILDA, COMPOSITOR, GtkWidget)
 
 CasildaCompositor *casilda_compositor_new (const gchar *socket);
+
+int                casilda_compositor_get_client_socket_fd (CasildaCompositor *compositor);
+
+gboolean           casilda_compositor_spawn_async (CasildaCompositor *compositor,
+                                                   const gchar *working_directory,
+                                                   gchar **argv,
+                                                   gchar **envp,
+                                                   GSpawnFlags flags,
+                                                   GSpawnChildSetupFunc child_setup,
+                                                   gpointer user_data,
+                                                   GPid *child_pid,
+                                                   GError **error);
