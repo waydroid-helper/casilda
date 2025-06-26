@@ -61,6 +61,20 @@ export WAYLAND_DISPLAY=/tmp/casilda-example.sock
 gtk4-demo
 ```
 
+If you do not want any client being able to connect to the compositor you can
+pass NULL as socket and spawn the client with casilda_compositor_spawn_async()
+or get an already connected socket with casilda_compositor_get_client_socket_fd()
+and pass it to the client on WAYLAND_SOCKET env variable.
+
+```
+compositor = casilda_compositor_new (NULL);
+gtk_window_set_child (GTK_WINDOW (window), GTK_WIDGET (compositor));
+gtk_window_present (GTK_WINDOW (window));
+
+gchar *argv[] = { "/usr/bin/gtk4-demo", NULL };
+casilda_compositor_spawn_async (compositor, NULL, argv, NULL, G_SPAWN_DEFAULT, NULL, NULL, NULL, NULL);
+```
+
 ## API
 
 The api is pretty simple CasildaCompositor has two properties.
