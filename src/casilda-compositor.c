@@ -1853,9 +1853,9 @@ xdg_toplevel_map (struct wl_listener *listener, G_GNUC_UNUSED void *data)
 
           wlr_xdg_surface_get_geometry (parent->xdg_toplevel->base, &parent_box);
 
-          /* Start in the middle of the parent window */
-          toplevel->x = parent->x + (parent_box.width - box.width) / 2;
-          toplevel->y = parent->y + (parent_box.height - box.height) / 2;
+          /* Start in the middle of the parent window and cap to 0,0 */
+          toplevel->x = MAX(0, parent->x + (parent_box.width - box.width) / 2);
+          toplevel->y = MAX(0, parent->y + (parent_box.height - box.height) / 2);
 
           parent->toplevels = g_list_prepend (parent->toplevels, toplevel);
         }
@@ -1863,8 +1863,8 @@ xdg_toplevel_map (struct wl_listener *listener, G_GNUC_UNUSED void *data)
   else
     {
       /* Start in the middle of the compositor */
-      toplevel->x = (gtk_widget_get_width (toplevel->priv->self) - box.width) / 2;
-      toplevel->y = (gtk_widget_get_height (toplevel->priv->self) - box.height) / 2;
+      toplevel->x = MAX(0, (gtk_widget_get_width (toplevel->priv->self) - box.width) / 2);
+      toplevel->y = MAX(0, (gtk_widget_get_height (toplevel->priv->self) - box.height) / 2);
 
       toplevel->priv->toplevels = g_list_prepend (toplevel->priv->toplevels, toplevel);
     }
