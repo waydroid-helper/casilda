@@ -91,6 +91,7 @@ typedef enum {
 } CasildaPointerMode;
 
 typedef struct CasildaCompositorToplevel CasildaCompositorToplevel;
+typedef struct CasildaCompositorPopup CasildaCompositorPopup;
 
 typedef struct
 {
@@ -184,15 +185,23 @@ typedef struct
 } CasildaCompositorToplevelState;
 
 
+typedef struct
+{
+  struct wl_listener new_subsurface;
+  GList *list;
+} CasildaCompositorSurfaces;
+
+
 struct CasildaCompositorToplevel
 {
   CasildaCompositorPrivate *priv;
   struct wlr_xdg_toplevel  *xdg_toplevel;
-  gboolean needs_update;
-  GdkTexture *texture;
 
   GList *toplevels;
   GList *popups;
+
+  CasildaCompositorSurfaces subsurfaces;
+  gboolean needs_update;
 
   gint x;
   gint y;
@@ -214,22 +223,33 @@ struct CasildaCompositorToplevel
   struct wl_listener set_app_id;
 };
 
-
-typedef struct _CasildaCompositorPopup
+struct CasildaCompositorPopup
 {
-  CasildaCompositorPrivate       *priv;
-  CasildaCompositorToplevel      *toplevel;
-  struct _CasildaCompositorPopup *parent;
+  CasildaCompositorPrivate  *priv;
+
+  CasildaCompositorToplevel *toplevel;
+  CasildaCompositorPopup    *parent;
 
   struct wlr_xdg_popup *xdg_popup;
-  gboolean needs_update;
-  GdkTexture *texture;
 
+  CasildaCompositorSurfaces subsurfaces;
   GList *popups;
 
   struct wl_listener    commit;
   struct wl_listener    destroy;
-} CasildaCompositorPopup;
+};
+
+typedef struct
+{
+  CasildaCompositorPrivate  *priv;
+  CasildaCompositorSurfaces *parent;
+
+  struct wlr_subsurface     *wlr_subsurface;
+
+  struct wl_listener    commit;
+  struct wl_listener    destroy;
+} CasildaCompositorSubsurface;
+
 
 enum {
   PROP_0,
@@ -347,6 +367,9 @@ cairo_region_from_pixman (pixman_region32_t *pixman_region)
 static inline GdkTexture *
 wlr_gl_texture_as_gdk (WlrTexture *texture, GdkGLContext *gl_context, pixman_region32_t *damage, GdkTexture *prev)
 {
+  if (prev && damage && !pixman_region32_not_empty (damage))
+      return g_object_ref (prev);
+
   g_autoptr(GdkGLTextureBuilder) builder = gdk_gl_texture_builder_new();
   g_autoptr(GError) error = NULL;
   struct wlr_gles2_texture_attribs attribs = {0};
@@ -360,7 +383,7 @@ wlr_gl_texture_as_gdk (WlrTexture *texture, GdkGLContext *gl_context, pixman_reg
 
   gdk_gl_texture_builder_set_update_texture (builder, prev);
 
-  if (damage != NULL && pixman_region32_not_empty (damage))
+  if (damage && pixman_region32_not_empty (damage))
     {
       cairo_region_t *region = cairo_region_from_pixman (damage);
       gdk_gl_texture_builder_set_update_region (builder, region);
@@ -423,36 +446,10 @@ wlr_texture_as_gdk (WlrTexture *texture, GdkGLContext *gl_context, pixman_region
   return NULL;
 }
 
-static void
-texture_snapshot (GdkTexture *tex, GtkSnapshot *snapshot, gfloat scale, gint x, gint y)
-{
-  gint w, h;
-
-  w = gdk_texture_get_width (tex);
-  h = gdk_texture_get_height (tex);
-
-  gtk_snapshot_save (snapshot);
-  gtk_snapshot_translate (snapshot, &GRAPHENE_POINT_INIT (x, y));
-
-  if (scale > 1.0) {
-    w = w / scale;
-    h = h / scale;
-  }
-
-  gdk_paintable_snapshot (GDK_PAINTABLE (tex), snapshot, w, h);
-  gtk_snapshot_restore (snapshot);
-}
-
 static gboolean
-xdg_surface_get_data (struct wlr_xdg_surface *xdg_surface,
-                      struct wlr_surface **surface,
-                      struct wlr_texture **texture,
-                      struct wlr_box  *geometry)
+xdg_surface_get_data (struct wlr_xdg_surface *xdg_surface, struct wlr_surface **surface, struct wlr_box *geometry)
 {
-    if (!xdg_surface ||
-        !(*surface = xdg_surface->surface) ||
-        !xdg_surface->surface->buffer ||
-        !(*texture = xdg_surface->surface->buffer->texture))
+    if (!xdg_surface || !(*surface = xdg_surface->surface) || !xdg_surface->surface->buffer)
         return TRUE;
 
   if (geometry)
@@ -479,6 +476,56 @@ debug_snapshot_border (GtkSnapshot *snapshot,
 #define debug_snapshot_border(s,x,y,w,h,r,g,b)
 #endif
 
+typedef struct {
+  GdkGLContext *gl_context;
+  GtkSnapshot *snapshot;
+  gfloat scale;
+  struct timespec *now;
+} SnapshotData;
+
+static void
+snapshot_surfaces (struct wlr_surface *surface, int sx, int sy, void *data)
+{
+  SnapshotData *sdata = data;
+  struct wlr_texture *texture = wlr_surface_get_texture (surface);
+  gint w, h;
+
+  GdkTexture *tex = wlr_texture_as_gdk (texture, sdata->gl_context, &surface->buffer_damage, surface->data);
+
+  w = gdk_texture_get_width (tex);
+  h = gdk_texture_get_height (tex);
+
+  gtk_snapshot_save (sdata->snapshot);
+  gtk_snapshot_translate (sdata->snapshot, &GRAPHENE_POINT_INIT (sx, sy));
+
+  if (sdata->scale > 1.0) {
+    w = w / sdata->scale;
+    h = h / sdata->scale;
+  }
+
+  gdk_paintable_snapshot (GDK_PAINTABLE (tex), sdata->snapshot, w, h);
+  gtk_snapshot_restore (sdata->snapshot);
+
+  wlr_surface_send_frame_done (surface, sdata->now);
+
+  g_set_object (&surface->data, tex);
+}
+
+static void
+snapshot_surface (GtkSnapshot *snapshot,
+                  GdkGLContext *gl_context,
+                  struct timespec *now,
+                  double scale,
+                  struct wlr_surface *surface,
+                  gint x,
+                  gint y)
+{
+  gtk_snapshot_save (snapshot);
+  gtk_snapshot_translate (snapshot, &GRAPHENE_POINT_INIT (x, y));
+  wlr_surface_for_each_surface (surface, snapshot_surfaces, &(SnapshotData) {gl_context, snapshot, scale, now });
+  gtk_snapshot_restore (snapshot);
+}
+
 static void
 casilda_compositor_snapshot_popup (CasildaCompositorPopup *popup,
                                    GtkSnapshot *snapshot,
@@ -489,34 +536,15 @@ casilda_compositor_snapshot_popup (CasildaCompositorPopup *popup,
                                    gint parent_y)
 {
   struct wlr_surface *psurface;
-  struct wlr_texture *ptexture;
   struct wlr_box pbox = {0, };
 
-  if (!popup->xdg_popup || xdg_surface_get_data(popup->xdg_popup->base, &psurface, &ptexture, &pbox))
+  if (!popup->xdg_popup || xdg_surface_get_data (popup->xdg_popup->base, &psurface, &pbox))
     return;
-
-  GdkTexture *tex = wlr_texture_as_gdk (ptexture, gl_context, &psurface->buffer_damage, popup->texture);
 
   gint popup_x = parent_x + popup->xdg_popup->current.geometry.x;
   gint popup_y = parent_y + popup->xdg_popup->current.geometry.y;
 
-  texture_snapshot (tex, snapshot, scale, popup_x - pbox.x, popup_y - pbox.y);
-
-  debug_snapshot_border (snapshot,
-                         popup_x - pbox.x,
-                         popup_y - pbox.y,
-                         gdk_texture_get_width(tex),
-                         gdk_texture_get_height(tex),
-                         1, 0, 0);
-  debug_snapshot_border (snapshot, popup_x, popup_y, pbox.width, pbox.height, 0, 1, 0);
-
-  g_set_object (&popup->texture, tex);
-
-  if (popup->needs_update)
-    {
-      wlr_surface_send_frame_done (psurface, now);
-      popup->needs_update = FALSE;
-    }
+  snapshot_surface (snapshot, gl_context, now, scale, psurface, popup_x - pbox.x, popup_y - pbox.y);
 
   for (GList *l = popup->popups; l; l = g_list_next (l))
     casilda_compositor_snapshot_popup (l->data, snapshot, gl_context, now, scale, popup_x, popup_y);
@@ -531,10 +559,9 @@ casilda_compositor_snapshot_toplevel (CasildaCompositorToplevel *toplevel,
                                       double scale)
 {
   struct wlr_surface *surface;
-  struct wlr_texture *texture;
   struct wlr_box tbox = {0, };
 
-  if (!toplevel->xdg_toplevel || xdg_surface_get_data (toplevel->xdg_toplevel->base, &surface, &texture, &tbox))
+  if (!toplevel->xdg_toplevel || xdg_surface_get_data (toplevel->xdg_toplevel->base, &surface, &tbox))
     return;
 
   gboolean has_transient = toplevel->toplevels != NULL;
@@ -556,25 +583,7 @@ casilda_compositor_snapshot_toplevel (CasildaCompositorToplevel *toplevel,
       gtk_snapshot_push_color_matrix (snapshot, &matrix, &offset);
     }
 
-  GdkTexture *tex = wlr_texture_as_gdk (texture, gl_context, &surface->buffer_damage, toplevel->texture);
-
-  texture_snapshot (tex, snapshot, scale, toplevel->x - tbox.x, toplevel->y - tbox.y);
-
-  debug_snapshot_border(snapshot,
-                        toplevel->x - tbox.x,
-                        toplevel->y - tbox.y,
-                        gdk_texture_get_width(tex),
-                        gdk_texture_get_height(tex),
-                        1, 0, 0);
-  debug_snapshot_border(snapshot, toplevel->x, toplevel->y, tbox.width, tbox.height, 0, 1, 0);
-
-  g_set_object (&toplevel->texture, tex);
-
-  if (toplevel->needs_update)
-    {
-      wlr_surface_send_frame_done(surface, now);
-      toplevel->needs_update = FALSE;
-    }
+  snapshot_surface (snapshot, gl_context, now, scale, surface, toplevel->x - tbox.x, toplevel->y - tbox.y);
 
   /* Recurse toplevel popups */
   for (GList *l = toplevel->popups; l; l = g_list_next (l))
@@ -608,10 +617,8 @@ casilda_compositor_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
 }
 
 static void
-casilda_compositor_toplevel_check_update (CasildaCompositorToplevel *toplevel)
+casilda_compositor_queue_draw (CasildaCompositorPrivate *priv)
 {
-  CasildaCompositorPrivate *priv = toplevel->priv;
-
   if (!priv->frame_clock_updating)
     {
       priv->frame_clock_updating = TRUE;
@@ -619,22 +626,6 @@ casilda_compositor_toplevel_check_update (CasildaCompositorToplevel *toplevel)
     }
 
   gtk_widget_queue_draw (priv->self);
-  toplevel->needs_update = TRUE;
-}
-
-static void
-casilda_compositor_popup_check_update (CasildaCompositorPopup *popup)
-{
-  CasildaCompositorPrivate *priv = popup->priv;
-
-  if (!priv->frame_clock_updating)
-    {
-      priv->frame_clock_updating = TRUE;
-      gdk_frame_clock_begin_updating (priv->frame_clock);
-    }
-
-  gtk_widget_queue_draw (priv->self);
-  popup->needs_update = TRUE;
 }
 
 static void
@@ -721,16 +712,12 @@ get_toplevel_from_popup_at_pointer (CasildaCompositorToplevel *toplevel,
   double psx = priv->pointer_x - popup_x + geo.x;
   double psy = priv->pointer_y - popup_y + geo.y;
 
-  if (wlr_surface_point_accepts_input (xdg_surface->surface, psx, psy))
+  struct wlr_surface *s = wlr_surface_surface_at (xdg_surface->surface, psx, psy, sx, sy);
+
+  if (s)
     {
       if (surface)
-        *surface = xdg_surface->surface;
-
-      if (sx)
-        *sx = psx;
-
-      if (sy)
-        *sy = psy;
+        *surface = s;
 
       return toplevel;
     }
@@ -771,17 +758,12 @@ get_toplevel_at_pointer (CasildaCompositorToplevel *toplevel,
   double tsx = priv->pointer_x - toplevel->x + box.x;
   double tsy = priv->pointer_y - toplevel->y + box.y;
 
-  /* Last check if its inside the window */
-  if (wlr_surface_point_accepts_input (xdg_surface->surface, tsx, tsy))
+  struct wlr_surface *s = wlr_surface_surface_at (xdg_surface->surface, tsx, tsy, sx, sy);
+
+  if (s)
     {
       if (surface)
-        *surface = xdg_surface->surface;
-
-      if (sx)
-        *sx = tsx;
-
-      if (sy)
-        *sy = tsy;
+        *surface = s;
 
       return toplevel;
     }
@@ -814,7 +796,7 @@ casilda_compositor_toplevel_set_position (CasildaCompositorToplevel *toplevel, g
   toplevel->x = x;
   toplevel->y = y;
 
-  casilda_compositor_toplevel_check_update (toplevel);
+  casilda_compositor_queue_draw (toplevel->priv);
 }
 
 static void
@@ -1817,7 +1799,6 @@ casilda_compositor_class_init (CasildaCompositorClass *klass)
    */
   properties[PROP_BG_COLOR] =
     g_param_spec_boxed ("bg-color", "", "", GDK_TYPE_RGBA, G_PARAM_WRITABLE | G_PARAM_DEPRECATED);
-
   g_object_class_install_properties (object_class, N_PROPERTIES, properties);
 }
 
@@ -1908,7 +1889,7 @@ xdg_toplevel_map (struct wl_listener *listener, G_GNUC_UNUSED void *data)
   else
     casilda_compositor_focus_toplevel (toplevel, xdg_toplevel->base->surface);
 
-  casilda_compositor_toplevel_check_update (toplevel);
+  casilda_compositor_queue_draw (toplevel->priv);
 }
 
 static void
@@ -1936,7 +1917,7 @@ xdg_toplevel_unmap (struct wl_listener *listener, G_GNUC_UNUSED void *data)
   else
     toplevel->priv->toplevels = g_list_remove (toplevel->priv->toplevels, toplevel);
 
-  casilda_compositor_toplevel_check_update (toplevel);
+  casilda_compositor_queue_draw (toplevel->priv);
 }
 
 static void
@@ -1947,7 +1928,79 @@ xdg_toplevel_commit (struct wl_listener *listener, G_GNUC_UNUSED void *data)
   if (toplevel->xdg_toplevel->base->initial_commit)
     wlr_xdg_toplevel_set_size (toplevel->xdg_toplevel, 0, 0);
 
-  casilda_compositor_toplevel_check_update (toplevel);
+  casilda_compositor_queue_draw (toplevel->priv);
+  toplevel->needs_update = TRUE;
+}
+
+
+static void
+xdg_subsurface_commit (struct wl_listener *listener, G_GNUC_UNUSED void *data)
+{
+  CasildaCompositorSubsurface *subsurface = wl_container_of (listener, subsurface, commit);
+  casilda_compositor_queue_draw (subsurface->priv);
+}
+
+static void
+xdg_subsurface_destroy (struct wl_listener *listener, G_GNUC_UNUSED void *data)
+{
+  CasildaCompositorSubsurface *subsurface = wl_container_of (listener, subsurface, destroy);
+
+  wl_list_remove (&subsurface->commit.link);
+  wl_list_remove (&subsurface->destroy.link);
+
+  /* Unref texture */
+  g_clear_object (&subsurface->wlr_subsurface->surface->data);
+
+  subsurface->parent->list = g_list_remove (subsurface->parent->list, subsurface);
+
+  g_free (subsurface);
+}
+
+static void
+xdg_subsurface_new_subsurface (struct wl_listener *listener, void *data)
+{
+  CasildaCompositorSurfaces *subsurfaces = wl_container_of (listener, subsurfaces, new_subsurface);
+  struct wlr_subsurface *wlr_subsurface = data;
+  struct wlr_xdg_toplevel *xdg_toplevel;
+  struct wlr_xdg_popup *xdg_popup;
+
+  CasildaCompositorSubsurface *subsurface = g_new0 (CasildaCompositorSubsurface, 1);
+
+  if ((xdg_toplevel = wlr_xdg_toplevel_try_from_wlr_surface (wlr_subsurface->parent)))
+    {
+      CasildaCompositorToplevel *toplevel = xdg_toplevel->base->data;
+      subsurface->priv = toplevel->priv;
+    }
+  else if ((xdg_popup = wlr_xdg_popup_try_from_wlr_surface(wlr_subsurface->parent)))
+    {
+      CasildaCompositorPopup *popup = xdg_popup->base->data;
+      subsurface->priv = popup->priv;
+    }
+
+  subsurface->parent = subsurfaces;
+  subsurface->wlr_subsurface = wlr_subsurface;
+
+  subsurfaces->list = g_list_append (subsurfaces->list, subsurface);
+
+  subsurface->commit.notify = xdg_subsurface_commit;
+  wl_signal_add (&wlr_subsurface->surface->events.commit, &subsurface->commit);
+
+  subsurface->destroy.notify = xdg_subsurface_destroy;
+  wl_signal_add (&wlr_subsurface->events.destroy, &subsurface->destroy);
+}
+
+
+static void
+compositor_subsurfaces_init (CasildaCompositorSurfaces *subsurfaces, struct wlr_surface *surface)
+{
+  subsurfaces->new_subsurface.notify = xdg_subsurface_new_subsurface;
+  wl_signal_add (&surface->events.new_subsurface, &subsurfaces->new_subsurface);
+}
+
+static void
+compositor_subsurfaces_fini (CasildaCompositorSurfaces *subsurfaces)
+{
+  wl_list_remove (&subsurfaces->new_subsurface.link);
 }
 
 static void
@@ -1964,10 +2017,14 @@ xdg_toplevel_destroy (struct wl_listener *listener, G_GNUC_UNUSED void *data)
   wl_list_remove (&toplevel->request_maximize.link);
   wl_list_remove (&toplevel->request_fullscreen.link);
 
+  compositor_subsurfaces_fini (&toplevel->subsurfaces);
+
+  /* FIXME: need to do something if these are not empty */
   g_list_free (toplevel->toplevels);
   g_list_free (toplevel->popups);
 
-  g_clear_object (&toplevel->texture);
+  /* Unref texture */
+  g_clear_object (&toplevel->xdg_toplevel->base->surface->data);
 
   g_free (toplevel);
 }
@@ -2050,8 +2107,7 @@ xdg_toplevel_request_fullscreen (struct wl_listener *listener, G_GNUC_UNUSED voi
 static void
 xdg_toplevel_set_app_id (struct wl_listener *listener, G_GNUC_UNUSED void *data)
 {
-  CasildaCompositorToplevel *toplevel =
-    wl_container_of (listener, toplevel, set_app_id);
+  CasildaCompositorToplevel *toplevel = wl_container_of (listener, toplevel, set_app_id);
   const gchar *app_id = toplevel->xdg_toplevel->app_id;
 
   /*
@@ -2109,6 +2165,8 @@ server_new_xdg_toplevel (struct wl_listener *listener, void *data)
   toplevel->commit.notify = xdg_toplevel_commit;
   wl_signal_add (&xdg_toplevel->base->surface->events.commit, &toplevel->commit);
 
+  compositor_subsurfaces_init (&toplevel->subsurfaces, xdg_toplevel->base->surface);
+
   toplevel->destroy.notify = xdg_toplevel_destroy;
   wl_signal_add (&xdg_toplevel->events.destroy, &toplevel->destroy);
 
@@ -2133,13 +2191,15 @@ xdg_popup_commit (struct wl_listener *listener, G_GNUC_UNUSED void *data)
   if (popup->xdg_popup->base->initial_commit)
     wlr_xdg_surface_schedule_configure (popup->xdg_popup->base);
 
-  casilda_compositor_popup_check_update (popup);
+  casilda_compositor_queue_draw (popup->priv);
 }
 
 static void
 xdg_popup_destroy (struct wl_listener *listener, G_GNUC_UNUSED void *data)
 {
   CasildaCompositorPopup *popup = wl_container_of (listener, popup, destroy);
+
+  g_message("%s %p", __func__, popup);
 
   if (popup->toplevel)
     popup->toplevel->popups = g_list_remove (popup->toplevel->popups, popup);
@@ -2150,9 +2210,12 @@ xdg_popup_destroy (struct wl_listener *listener, G_GNUC_UNUSED void *data)
   wl_list_remove (&popup->commit.link);
   wl_list_remove (&popup->destroy.link);
 
+  compositor_subsurfaces_fini (&popup->subsurfaces);
+
   g_list_free (popup->popups);
 
-  g_clear_object (&popup->texture);
+  /* Clear texture */
+  g_clear_object (&popup->xdg_popup->base->surface->data);
 
   g_free (popup);
 }
@@ -2200,7 +2263,9 @@ server_new_xdg_popup (G_GNUC_UNUSED struct wl_listener *listener, void *data)
   popup->destroy.notify = xdg_popup_destroy;
   wl_signal_add (&xdg_popup->events.destroy, &popup->destroy);
 
-  casilda_compositor_popup_check_update (popup);
+  compositor_subsurfaces_init (&popup->subsurfaces, xdg_popup->base->surface);
+
+  casilda_compositor_queue_draw (popup->priv);
 }
 
 static void
