@@ -2577,7 +2577,7 @@ casilda_compositor_spawn_async (CasildaCompositor *compositor,
                                              child_setup,
                                              user_data,
                                              -1, -1, -1,
-                                             &fd, &fd, fd > 0 ? 0 : 1,
+                                             &fd, &fd, fd > 0 ? 1 : 0,
                                              child_pid,
                                              NULL, NULL, NULL,
                                              error);
