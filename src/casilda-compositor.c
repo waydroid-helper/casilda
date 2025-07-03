@@ -2199,8 +2199,6 @@ xdg_popup_destroy (struct wl_listener *listener, G_GNUC_UNUSED void *data)
 {
   CasildaCompositorPopup *popup = wl_container_of (listener, popup, destroy);
 
-  g_message("%s %p", __func__, popup);
-
   if (popup->toplevel)
     popup->toplevel->popups = g_list_remove (popup->toplevel->popups, popup);
 
@@ -2463,6 +2461,8 @@ casilda_compositor_new (const gchar *socket)
  *
  * Create a client socket file descriptor connected to this compositor ready to use by passing it to a client with
  * WAYLAND_SOCKET environment variable.
+ * Once the returned FD is passed to the client it must be closed on the parent otherwise the client windows
+ * wont get destroyed if the client looses the connection to the server.
  *
  * Returns: a socket FD connected to the compositor
  */
@@ -2531,7 +2531,8 @@ casilda_compositor_spawn_async (CasildaCompositor *compositor,
   g_autofree gchar *wayland_socket = NULL;
   g_auto(GStrv) environ = NULL;
   GStrv source_env = NULL;
-  gint fd;
+  gboolean retval;
+  gint fd = -1;
 
   if (envp)
     source_env = envp;
@@ -2569,15 +2570,22 @@ casilda_compositor_spawn_async (CasildaCompositor *compositor,
 
   g_auto(GStrv) env = g_strv_builder_end (builder);
 
-  return g_spawn_async_with_pipes_and_fds (working_directory,
-                                           (const gchar* const* ) argv,
-                                           (const gchar* const* ) env,
-                                           flags,
-                                           child_setup,
-                                           user_data,
-                                           -1, -1, -1,
-                                           &fd, &fd, priv->socket ? 0 : 1,
-                                           child_pid,
-                                           NULL, NULL, NULL,
-                                           error);
+  retval = g_spawn_async_with_pipes_and_fds (working_directory,
+                                             (const gchar* const* ) argv,
+                                             (const gchar* const* ) env,
+                                             flags,
+                                             child_setup,
+                                             user_data,
+                                             -1, -1, -1,
+                                             &fd, &fd, fd > 0 ? 0 : 1,
+                                             child_pid,
+                                             NULL, NULL, NULL,
+                                             error);
+
+  /* Close file descriptor after its being passed to the client */
+  if (fd > 0)
+    close (fd);
+
+  return retval;
 }
+
