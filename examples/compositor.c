@@ -9,7 +9,7 @@ static void
 activate (GtkApplication *app, G_GNUC_UNUSED gpointer  user_data)
 {
   CasildaCompositor *compositor;
-  GtkWidget *window;
+  GtkWidget *window, *sw;
 
   window = gtk_application_window_new (app);
   gtk_window_set_title (GTK_WINDOW (window), "Casilda Compositor");
@@ -20,8 +20,11 @@ activate (GtkApplication *app, G_GNUC_UNUSED gpointer  user_data)
   else
     g_message ("Not listening in any socket, you can pass a socket path as parameter");
 
+  sw = gtk_scrolled_window_new ();
   compositor = casilda_compositor_new (socket);
-  gtk_window_set_child (GTK_WINDOW (window), GTK_WIDGET (compositor));
+
+  gtk_scrolled_window_set_child (GTK_SCROLLED_WINDOW (sw), GTK_WIDGET (compositor));
+  gtk_window_set_child (GTK_WINDOW (window), GTK_WIDGET (sw));
   gtk_window_present (GTK_WINDOW (window));
 
   gchar *argv[2] = {
