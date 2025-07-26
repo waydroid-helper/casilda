@@ -82,6 +82,7 @@ The api is pretty simple CasildaCompositor.
 Properties:
 
 - socket: The unix socket file to connect to this compositor (string)
+- scrollable: True to make widget scrollable.
 
 Methods:
 

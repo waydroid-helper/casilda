@@ -169,6 +169,7 @@ typedef struct
 
   /* GObject properties */
   gchar       *socket;
+  gboolean     scrollable;
 
   GtkAdjustment *adjustment[2];
 } CasildaCompositorPrivate;
@@ -256,6 +257,7 @@ typedef struct
 enum {
   PROP_0,
   PROP_SOCKET,
+  PROP_SCROLLABLE,
 
   N_PROPERTIES,
 
@@ -636,6 +638,9 @@ static void compositor_update_adjustment_toplevel (CasildaCompositorPrivate *pri
 static void
 compositor_update_adjustment (CasildaCompositorPrivate *priv, GList *toplevels)
 {
+  if (!priv->scrollable)
+    return;
+
   for (GList *l = toplevels; l; l = g_list_next (l))
     {
       CasildaCompositorToplevel *toplevel = l->data;
@@ -652,7 +657,7 @@ compositor_update_adjustment_toplevel (CasildaCompositorPrivate *priv, CasildaCo
 {
   struct wlr_box tbox = {0, };
 
-  if (!toplevel->xdg_toplevel)
+  if (!priv->scrollable || !toplevel->xdg_toplevel)
     return;
 
   wlr_xdg_surface_get_geometry (toplevel->xdg_toplevel->base, &tbox);
@@ -680,16 +685,19 @@ casilda_compositor_size_allocate (GtkWidget *widget, int w, int h, G_GNUC_UNUSED
   w = w * scale;
   h = h * scale;
 
-  /* Update scrollable values */
   gtk_adjustment_set_page_size (priv->adjustment[GTK_ORIENTATION_HORIZONTAL], w);
   gtk_adjustment_set_page_size (priv->adjustment[GTK_ORIENTATION_VERTICAL], h);
   gtk_adjustment_set_upper (priv->adjustment[GTK_ORIENTATION_HORIZONTAL], w);
   gtk_adjustment_set_upper (priv->adjustment[GTK_ORIENTATION_VERTICAL], h);
 
-  compositor_update_adjustment (priv, priv->toplevels);
+  /* Update scrollable values */
+  if (priv->scrollable)
+    {
+      compositor_update_adjustment (priv, priv->toplevels);
 
-  w = gtk_adjustment_get_upper (priv->adjustment[GTK_ORIENTATION_HORIZONTAL]);
-  h = gtk_adjustment_get_upper (priv->adjustment[GTK_ORIENTATION_VERTICAL]);
+      w = gtk_adjustment_get_upper (priv->adjustment[GTK_ORIENTATION_HORIZONTAL]);
+      h = gtk_adjustment_get_upper (priv->adjustment[GTK_ORIENTATION_VERTICAL]);
+    }
 
   wlr_output_state_init (&state);
   wlr_output_state_set_enabled (&state, true);
@@ -1781,6 +1789,9 @@ casilda_compositor_set_property (GObject      *object,
     case PROP_SOCKET:
       g_set_str (&priv->socket, g_value_get_string (value));
       break;
+    case PROP_SCROLLABLE:
+      casilda_compositor_set_scrollable(CASILDA_COMPOSITOR (object), g_value_get_boolean (value));
+      break;
     case PROP_HADJUSTMENT:
       compositor_set_adjustment (CASILDA_COMPOSITOR (object), GTK_ORIENTATION_HORIZONTAL, g_value_get_object (value));
       break;
@@ -1789,6 +1800,7 @@ casilda_compositor_set_property (GObject      *object,
       break;
     case PROP_HSCROLL_POLICY:
     case PROP_VSCROLL_POLICY:
+      g_warning ("Property %s is ignored", pspec->name);
       break;
 
     default:
@@ -1812,6 +1824,9 @@ casilda_compositor_get_property (GObject    *object,
     {
     case PROP_SOCKET:
       g_value_set_string (value, priv->socket);
+      break;
+    case PROP_SCROLLABLE:
+      g_value_set_boolean (value, priv->scrollable);
       break;
     case PROP_HADJUSTMENT:
       g_value_set_object (value, priv->adjustment[GTK_ORIENTATION_HORIZONTAL]);
@@ -1900,6 +1915,16 @@ casilda_compositor_class_init (CasildaCompositorClass *klass)
    */
   properties[PROP_SOCKET] =
     g_param_spec_string ("socket", "", "", NULL, G_PARAM_READWRITE | G_PARAM_CONSTRUCT_ONLY);
+
+  /**
+   * CasildaCompositor:scrollable:
+   *
+   * True to make widget scrollable. The virtual viewport will grow automatically when a window
+   * is moved out off the viewing area.
+   *
+   */
+  properties[PROP_SCROLLABLE] =
+    g_param_spec_boolean ("scrollable", "", "", FALSE, G_PARAM_READWRITE | G_PARAM_CONSTRUCT);
 
   g_object_class_install_properties (object_class, N_PROPERTIES, properties);
 }
@@ -2692,5 +2717,28 @@ casilda_compositor_spawn_async (CasildaCompositor *compositor,
     close (fd);
 
   return retval;
+}
+
+
+/**
+ * casilda_compositor_set_scrollable:
+ * @compositor: a `CasildaCompositor`
+ * @scrollable:
+ *
+ * Flag to control if the compositor should be scrollable or not.
+ *
+ * When true the compositor will have a virtual viewport that grows automatically when a
+ * client window is moved outside of the compositor allocation.
+ */
+void
+casilda_compositor_set_scrollable (CasildaCompositor *compositor, gboolean scrollable)
+{
+  g_return_if_fail (CASILDA_IS_COMPOSITOR (compositor));
+
+  CasildaCompositorPrivate *priv = GET_PRIVATE (compositor);
+
+  priv->scrollable = scrollable;
+
+  gtk_widget_queue_resize (GTK_WIDGET (compositor));
 }
 
