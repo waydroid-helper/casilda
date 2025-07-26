@@ -256,7 +256,6 @@ typedef struct
 enum {
   PROP_0,
   PROP_SOCKET,
-  PROP_BG_COLOR,
 
   N_PROPERTIES,
 
@@ -1791,8 +1790,6 @@ casilda_compositor_set_property (GObject      *object,
     case PROP_HSCROLL_POLICY:
     case PROP_VSCROLL_POLICY:
       break;
-    case PROP_BG_COLOR:
-      break;
 
     default:
       G_OBJECT_WARN_INVALID_PROPERTY_ID (object, prop_id, pspec);
@@ -1904,15 +1901,6 @@ casilda_compositor_class_init (CasildaCompositorClass *klass)
   properties[PROP_SOCKET] =
     g_param_spec_string ("socket", "", "", NULL, G_PARAM_READWRITE | G_PARAM_CONSTRUCT_ONLY);
 
-  /**
-   * CasildaCompositor:bg-color:
-   *
-   * Compositor background color.
-   *
-   * Deprecated: 0.9.0: Use CSS to change BG color if needed.
-   */
-  properties[PROP_BG_COLOR] =
-    g_param_spec_boxed ("bg-color", "", "", GDK_TYPE_RGBA, G_PARAM_WRITABLE | G_PARAM_DEPRECATED);
   g_object_class_install_properties (object_class, N_PROPERTIES, properties);
 }
 

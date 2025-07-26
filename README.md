@@ -77,10 +77,20 @@ casilda_compositor_spawn_async (compositor, NULL, argv, NULL, G_SPAWN_DEFAULT, N
 
 ## API
 
-The api is pretty simple CasildaCompositor has two properties.
+The api is pretty simple CasildaCompositor.
+
+Properties:
 
 - socket: The unix socket file to connect to this compositor (string)
-- bg-color: Compositor background color (GdkRGBA)
+
+Methods:
+
+- `casilda_compositor_get_client_socket_fd ()`
+  Create a client socket file descriptor connected to this compositor ready to use by passing it to a client with
+  WAYLAND_SOCKET environment variable.
+
+- `casilda_compositor_spawn_async ()`
+  Executes a child program asynchronously with the right environment to automatically connect to this compositor.
 
 ## Contributing
 
