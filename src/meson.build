@@ -1,4 +1,4 @@
-api_version = '0.1'
+api_version = '0.2'
 
 casilda_sources = [
   'casilda-compositor.c',

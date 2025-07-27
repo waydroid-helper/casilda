@@ -7,6 +7,25 @@ packaging changes like new dependencies or build system changes.
 Casilda used even/odd minor numbers to differentiate between stable and
 development releases.
 
+## 0.9.2
+
+2025-07-27 - Scrollable Release!
+
+ - Implement GtkScrollable iface
+ - Add casilda_compositor_get_client_socket_fd()
+ - Add casilda_compositor_spawn_async()
+ - Remove bg-color property
+
+### Issues
+
+ - #8 "Investigate using WAYLAND_SOCKET"
+ - #7 "Implement GtkScrollable iface"
+
+## Packaging
+
+ - API version changed from 0.1 to 0.2 because bg-color property was removed
+ - API version will be bumped to 1.0 in next stable release 
+
 ## 0.9.0
 
 2025-06-22 - Native rendering Release!
@@ -23,7 +42,7 @@ development releases.
  - #11 "Resource leak causing crash with dmabuf"
  - #3 " Unmaximize not working properly"
 
-## Packagin
+## Packaging
 
  - Do not install private header casilda-wayland-source.h
 
