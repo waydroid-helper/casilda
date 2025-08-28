@@ -1,0 +1,40 @@
+# SPDX-FileCopyrightText: 2025 Juan Pablo Ugarte
+# SPDX-License-Identifier: CC0-1.0
+
+[library]
+version = "@VERSION@"
+description = "A simple Wayland compositor widget for Gtk 4"
+authors = "Juan Pablo Ugarte"
+license = "LGPL-2.1-only"
+website_url = "https://gitlab.gnome.org/jpu/casilda"
+browse_url = "https://gitlab.gnome.org/jpu/casilda"
+repository_url = "https://gitlab.gnome.org/jpu/casilda.git"
+devhelp = true
+search_index = true
+
+dependencies = [
+  "Gtk-4.0",
+  "GLib-2.0",
+  "GObject-2.0"
+]
+
+[dependencies."Gtk-4.0"]
+name = "Gtk"
+description = "The GTK toolkit"
+docs_url = "https://docs.gtk.org/gtk4/"
+
+[dependencies."GLib-2.0"]
+name = "GLib"
+description = "The base utility library"
+docs_url = "https://docs.gtk.org/glib/"
+
+[dependencies."GObject-2.0"]
+name = "GObject"
+description = "The base type system library"
+docs_url = "https://docs.gtk.org/gobject/"
+
+[source-location]
+base_url = "https://gitlab.gnome.org/jpu/casilda/-/blob/@VERSION@/"
+
+[extra]
+urlmap_file = "urlmap.js"

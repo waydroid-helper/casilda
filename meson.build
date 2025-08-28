@@ -42,5 +42,10 @@ config_h.set_quoted('PACKAGE_VERSION', meson.project_version())
 configure_file(output: 'config.h', configuration: config_h)
 add_project_arguments(['-I' + meson.project_build_root()], language: 'c')
 
+gidocgen = find_program('gi-docgen', required: get_option('documentation'), native: true)
+
 subdir('src')
 subdir('examples')
+if get_option('documentation')
+  subdir('docs')
+endif
