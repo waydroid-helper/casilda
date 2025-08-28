@@ -1,4 +1,4 @@
-api_version = '0.2'
+api_version = '1.0'
 
 casilda_sources = [
   'casilda-compositor.c',
@@ -68,7 +68,7 @@ if xkbcommon_x11_dep.found() and x11_xcb_dep.found()
   lib_c_args += ['-DHAVE_X11_XCB=1']
 endif
 
-# Remove soversion once Meson is updated to support this autoomatically
+# Remove soversion once Meson is updated to support this automatically
 # https://mesonbuild.com/Reference-manual_functions.html#shared_library_version
 casilda_lib = shared_library('casilda-' + api_version,
   sources: [
