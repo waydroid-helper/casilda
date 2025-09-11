@@ -8,7 +8,9 @@ Casilda used even/odd minor numbers to differentiate between stable and
 development releases.
 
 
-## Unreleased
+## 1.0.0
+
+2025-09-11 - 1.0 Release
 
  - Add dmabuf support (Val Packett)
  - Added vapi generation (PaladinDev)
@@ -22,7 +24,7 @@ development releases.
  - Position transient windows on center of parent
  - Fix unmaximize
 
-## Packaging
+### Packaging
 
  - API/soname version bumped from 0.1 to 1.0
  - Small API break (bg-color property was removed)
