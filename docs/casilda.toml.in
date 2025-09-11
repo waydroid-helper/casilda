@@ -9,6 +9,7 @@ license = "LGPL-2.1-only"
 website_url = "https://gitlab.gnome.org/jpu/casilda"
 browse_url = "https://gitlab.gnome.org/jpu/casilda"
 repository_url = "https://gitlab.gnome.org/jpu/casilda.git"
+docs_url = "https://jpu.pages.gitlab.gnome.org/casilda/"
 devhelp = true
 search_index = true
 

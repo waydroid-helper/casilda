@@ -60,7 +60,7 @@ casilda_compositor_spawn_async (compositor, NULL, argv, NULL, G_SPAWN_DEFAULT, N
 
 ## API
 
-Casilda uses gi-docgen to generate it API reference documentation
+Casilda uses gi-docgen to generate it's API reference documentation and is [available online.](https://jpu.pages.gitlab.gnome.org/casilda/)
 
 ## Contributing
 
