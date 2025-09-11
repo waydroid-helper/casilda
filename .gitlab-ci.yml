@@ -1,18 +1,13 @@
-# The Docker image that will be used to build your app
 image: debian:trixie-slim
 create-pages:
   pages:
     # The folder that contains the files to be exposed at the Page URL
-    publish: /usr/share/doc/casilda
+    publish: _build/docs/casilda/
   rules:
-    # This ensures that only pushes to the default branch will trigger
-    # a pages deploy
+    # This ensures that only pushes to the default branch will trigger a pages deploy
     - if: $CI_COMMIT_REF_NAME == $CI_DEFAULT_BRANCH
-  # Functions that should be executed before the build script is run
   before_script:
     - apt-get update
-    - apt-get install -y libgtk-4-dev libwlroots-0.18-dev
-      libgirepository-1.0-dev gi-docgen meson ninja-build
+    - apt-get install -y libgtk-4-dev libwlroots-0.18-dev libgirepository-1.0-dev gi-docgen meson ninja-build
   script:
     - meson setup --wipe --prefix=/usr -Ddocumentation=True _build
-    - ninja -C _build install
