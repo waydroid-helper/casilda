@@ -10,9 +10,7 @@ from gi.repository import GLib, Gtk, Casilda
 
 class CasildaApplication(Gtk.Application):
     def __init__(self):
-        super().__init__(
-            application_id="ar.xjuan.casilda.PyGObject.Example"
-        )
+        super().__init__(application_id="ar.xjuan.casilda.PyGObject.Example")
 
     def do_activate(self):
         compositor = Casilda.Compositor()
