@@ -8,6 +8,15 @@ Casilda used even/odd minor numbers to differentiate between stable and
 development releases.
 
 
+## Unreleased
+
+
+ - Migrated to wlroots 0.19
+
+### Packaging
+
+ - Casilda now depends on wlroots 0.19 instead of 0.18
+
 ## 1.0.0
 
 2025-09-11 - 1.0 Release

@@ -159,7 +159,6 @@
 #define _POSIX_C_SOURCE 199309L /* clock_gettime */
 #define WLR_USE_UNSTABLE 1
 #define G_LOG_DOMAIN "Casilda"
-#define ENABLE_GL_DEBUG 0
 #define ENABLE_BORDERS 0
 
 #include <sys/socket.h>
@@ -594,7 +593,7 @@ xdg_surface_get_data (struct wlr_xdg_surface *xdg_surface, struct wlr_surface **
     return TRUE;
 
   if (geometry)
-    wlr_xdg_surface_get_geometry (xdg_surface, geometry);
+    *geometry = xdg_surface->geometry;
 
   return FALSE;
 }
@@ -807,7 +806,7 @@ compositor_update_adjustment_toplevel (CasildaCompositorPrivate *priv, CasildaCo
   if (!casilda_compositor_is_scrollable(priv) || !toplevel->xdg_toplevel)
     return;
 
-  wlr_xdg_surface_get_geometry (toplevel->xdg_toplevel->base, &tbox);
+  tbox = toplevel->xdg_toplevel->base->geometry;
 
   gint w = toplevel->x + tbox.width;
   gint h = toplevel->y + tbox.height;
@@ -866,7 +865,7 @@ casilda_compositor_size_allocate (GtkWidget *widget, int w, int h, G_GNUC_UNUSED
 static void
 casilda_compositor_cursor_handler_remove (CasildaCompositorPrivate *priv)
 {
-  if (priv->on_cursor_surface_commit.link.next)
+  if (priv->on_cursor_surface_commit.notify)
     {
       wl_list_remove (&priv->on_cursor_surface_commit.link);
       memset (&priv->on_cursor_surface_commit, 0, sizeof (struct wl_listener));
@@ -905,8 +904,7 @@ get_toplevel_from_popup_at_pointer (CasildaCompositorToplevel *toplevel,
   if (!popup->xdg_popup || !(xdg_surface = popup->xdg_popup->base))
     return NULL;
 
-  struct wlr_box geo = {0, };
-  wlr_xdg_surface_get_geometry (xdg_surface, &geo);
+  struct wlr_box geo = xdg_surface->geometry;
 
   gint popup_x = parent_x + popup->xdg_popup->current.geometry.x;
   gint popup_y = parent_y + popup->xdg_popup->current.geometry.y;
@@ -962,8 +960,7 @@ get_toplevel_at_pointer (CasildaCompositorToplevel *toplevel,
         return toplevel;
     }
 
-  struct wlr_box box = {0, };
-  wlr_xdg_surface_get_geometry (xdg_surface, &box);
+  struct wlr_box box = xdg_surface->geometry;
   double tsx = priv->pointer_x - toplevel->x + box.x;
   double tsy = priv->pointer_y - toplevel->y + box.y;
 
@@ -1113,9 +1110,7 @@ casilda_compositor_toplevel_toggle_maximize_fullscreen (CasildaCompositorTopleve
   if (value)
     {
       GtkWidget *widget = priv->self;
-      struct wlr_box geometry = {0, };
-
-      wlr_xdg_surface_get_geometry (xdg_toplevel->base, &geometry);
+      struct wlr_box geometry = xdg_toplevel->base->geometry;
 
       toplevel->old_state.x = toplevel->x;
       toplevel->old_state.y = toplevel->y;
@@ -1200,7 +1195,7 @@ casilda_compositor_handle_pointer_resize_toplevel (CasildaCompositorPrivate *pri
       new_height = min_height;
     }
 
-  wlr_xdg_surface_get_geometry (toplevel->xdg_toplevel->base, &box);
+  box = toplevel->xdg_toplevel->base->geometry;
 
   wlr_xdg_toplevel_set_size (toplevel->xdg_toplevel, new_width, new_height);
 
@@ -1221,8 +1216,7 @@ casilda_compositor_handle_pointer_motion (CasildaCompositorPrivate *priv)
       /* Unmaximize maximized windows on move */
       if (priv->grabbed_toplevel && priv->grabbed_toplevel->xdg_toplevel->current.maximized)
         {
-          struct wlr_box geometry = {0, };
-          wlr_xdg_surface_get_geometry (priv->grabbed_toplevel->xdg_toplevel->base, &geometry);
+          struct wlr_box geometry = priv->grabbed_toplevel->xdg_toplevel->base->geometry;
           gfloat ratio = priv->grab_x / (gfloat)geometry.width;
 
           /* Adjust grab position */
@@ -1605,17 +1599,6 @@ casilda_compositor_backend_destroy (struct wlr_backend *wlr_backend)
   wlr_output_destroy (&priv->output);
 }
 
-static uint32_t
-casilda_compositor_backend_get_buffer_caps (G_GNUC_UNUSED struct wlr_backend *wlr_backend)
-{
-  CasildaCompositorPrivate *priv = wl_container_of (wlr_backend, priv, backend);
-
-  return WLR_BUFFER_CAP_DATA_PTR |
-         WLR_BUFFER_CAP_SHM |
-         (priv->gl_context ? WLR_BUFFER_CAP_DMABUF : 0) |
-         0;
-}
-
 static bool
 casilda_compositor_output_commit (G_GNUC_UNUSED struct wlr_output             *wlr_output,
                                   G_GNUC_UNUSED const struct wlr_output_state *state)
@@ -1632,10 +1615,15 @@ casilda_compositor_output_destroy (G_GNUC_UNUSED struct wlr_output *wlr_output)
 static void
 casilda_compositor_backend_init (CasildaCompositorPrivate *priv)
 {
+  /* Backend implementation */
   priv->backend_impl.start = casilda_compositor_backend_start;
   priv->backend_impl.destroy = casilda_compositor_backend_destroy;
-  priv->backend_impl.get_buffer_caps = casilda_compositor_backend_get_buffer_caps;
+
+  /* Init wlroots backend */
   wlr_backend_init (&priv->backend, &priv->backend_impl);
+
+  /* Set basic capabilities, DMABUF will be set after initializing GL Context */
+  priv->backend.buffer_caps = WLR_BUFFER_CAP_DATA_PTR | WLR_BUFFER_CAP_SHM;
 }
 
 static void
@@ -1884,6 +1872,14 @@ casilda_compositor_finalize (GObject *object)
 {
   CasildaCompositorPrivate *priv = GET_PRIVATE (object);
 
+  /* Unlink signals */
+  wl_list_remove (&priv->new_xdg_toplevel.link);
+  wl_list_remove (&priv->new_xdg_popup.link);
+  wl_list_remove (&priv->request_activate.link);
+  wl_list_remove (&priv->request_set_selection.link);
+
+  wl_list_remove (&priv->on_request_cursor.link);
+
   g_clear_pointer (&priv->toplevel_state, g_hash_table_destroy);
   g_clear_pointer (&priv->socket, g_free);
 
@@ -2094,7 +2090,7 @@ xdg_toplevel_map (struct wl_listener *listener, G_GNUC_UNUSED void *data)
 
   casilda_compositor_get_scroll_offset (priv, &offset_x, &offset_y);
 
-  wlr_xdg_surface_get_geometry (xdg_toplevel->base, &box);
+  box = xdg_toplevel->base->geometry;
 
   if (xdg_toplevel->parent)
     {
@@ -2102,9 +2098,7 @@ xdg_toplevel_map (struct wl_listener *listener, G_GNUC_UNUSED void *data)
 
       if (parent)
         {
-          struct wlr_box parent_box;
-
-          wlr_xdg_surface_get_geometry (parent->xdg_toplevel->base, &parent_box);
+          struct wlr_box parent_box = parent->xdg_toplevel->base->geometry;
 
           /* Start in the middle of the parent window and cap to 0,0 */
           toplevel->x = MAX(offset_x, parent->x + (parent_box.width - box.width) / 2);
@@ -2280,6 +2274,8 @@ xdg_toplevel_destroy (struct wl_listener *listener, G_GNUC_UNUSED void *data)
 {
   CasildaCompositorToplevel *toplevel = wl_container_of (listener, toplevel, destroy);
 
+  casilda_compositor_cursor_handler_remove(toplevel->priv);
+
   wl_list_remove (&toplevel->map.link);
   wl_list_remove (&toplevel->unmap.link);
   wl_list_remove (&toplevel->commit.link);
@@ -2288,6 +2284,7 @@ xdg_toplevel_destroy (struct wl_listener *listener, G_GNUC_UNUSED void *data)
   wl_list_remove (&toplevel->request_resize.link);
   wl_list_remove (&toplevel->request_maximize.link);
   wl_list_remove (&toplevel->request_fullscreen.link);
+  wl_list_remove (&toplevel->set_app_id.link);
 
   compositor_subsurfaces_fini (&toplevel->subsurfaces);
 
@@ -2344,7 +2341,7 @@ xdg_toplevel_request_resize (struct wl_listener *listener, void *data)
   priv->pointer_mode = CASILDA_POINTER_MODE_RESIZE;
   priv->resize_edges = event->edges;
 
-  wlr_xdg_surface_get_geometry (toplevel->xdg_toplevel->base, &box);
+  box = toplevel->xdg_toplevel->base->geometry;
 
   border_x = toplevel->x + box.x +
              ((event->edges & WLR_EDGE_RIGHT) ? box.width : 0);
@@ -2621,6 +2618,9 @@ G_GNUC_END_IGNORE_DEPRECATIONS
       return NULL;
     }
   g_object_ref_sink(priv->gl_context);
+
+  /* Add DMABUF capability */
+  priv->backend.buffer_caps |= WLR_BUFFER_CAP_DMABUF;
 
   gdk_gl_context_set_allowed_apis (priv->gl_context, GDK_GL_API_GLES);
   if (!gdk_gl_context_realize (priv->gl_context, &error))
