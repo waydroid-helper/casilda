@@ -10,7 +10,7 @@ create-pages:
         - meson.build
   before_script:
     - apt-get update
-    - apt-get install -y libgtk-4-dev libwlroots-0.18-dev libgirepository-1.0-dev gi-docgen meson ninja-build
+    - apt-get install -y libgtk-4-dev libwlroots-0.19-dev libgirepository-1.0-dev gi-docgen meson ninja-build
   script:
     - meson setup --wipe --prefix=/usr -Ddocumentation=True _build
     - ninja -C _build
