@@ -1,4 +1,4 @@
-image: debian:trixie-slim
+image: debian:sid-slim
 create-pages:
   pages:
     # The folder that contains the files to be exposed at the Page URL
