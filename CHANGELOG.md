@@ -7,8 +7,13 @@ packaging changes like new dependencies or build system changes.
 Casilda used even/odd minor numbers to differentiate between stable and
 development releases.
 
+## Unreleased
+
+ - Fix GdkTexture leak
 
 ## 1.2.0
+
+2026-03-06 - 1.2 Release
 
  - Migrated to wlroots 0.19
 
