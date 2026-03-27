@@ -40,26 +40,25 @@ casilda_deps = [
 ]
 
 wl_protocols_dir = wayland_protocols_deps.get_variable('pkgdatadir')
-wl_stable_protocols_dir = wl_protocols_dir / 'stable' / 'xdg-shell'
+wl_stable_protocols_dir = wl_protocols_dir / 'stable'
 
 generated_protocols = [
-  'xdg-shell',
+  ['stable/xdg-shell', 'xdg-shell'],
+  ['staging/cursor-shape', 'cursor-shape-v1']
 ]
 
 wayland_protocol_sources = []
 
-foreach proto_name: generated_protocols
-  base_file = proto_name
-  xml_path = '@0@.xml'.format(proto_name)
+foreach data: generated_protocols
+  proto_dir = data[0]
+  proto_name = data[1]
 
-  foreach output_type: [ 'private-code', 'server-header' ]
-    wayland_protocol_sources += custom_target(
-      '@0@_@1@'.format(base_file, output_type),
-      command: [ wayland_scanner, output_type, '@INPUT@', '@OUTPUT@' ],
-      input: wl_stable_protocols_dir / 'xdg-shell' + '.xml',
-      output: base_file + '-protocol.' + ('header' in output_type ? 'h' : 'c'),
-    )
-  endforeach
+  wayland_protocol_sources += custom_target(
+    '@0@_@1@'.format(proto_name, 'server-header'),
+    command: [ wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@' ],
+    input: wl_protocols_dir / proto_dir / proto_name + '.xml',
+    output: proto_name + '-protocol.h',
+  )
 endforeach
 
 lib_c_args = []

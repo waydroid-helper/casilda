@@ -188,6 +188,7 @@
 #include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_xcursor_manager.h>
 #include <wlr/types/wlr_xdg_activation_v1.h>
+#include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/types/wlr_viewporter.h>
 #include <wlr/types/wlr_fractional_scale_v1.h>
@@ -276,6 +277,10 @@ typedef struct
   /* XDG activation */
   struct wlr_xdg_activation_v1 *xdg_activation;
   struct wl_listener            request_activate;
+
+  /* cursor-shape-v1 protocol */
+  struct wlr_cursor_shape_manager_v1 *cursor_shape_manager;
+  struct wl_listener                  request_set_shape;
 
   GHashTable                   *toplevel_state;
 
@@ -2598,6 +2603,18 @@ server_request_activate (struct wl_listener *listener, void *data)
     }
 }
 
+
+static void
+server_request_set_shape (struct wl_listener *listener, void *data)
+{
+  CasildaCompositorPrivate *priv = wl_container_of (listener, priv, request_set_shape);
+  struct wlr_cursor_shape_manager_v1_request_set_shape_event *event = data;
+
+  /* Set cursor from name */
+  gtk_widget_set_cursor_from_name (priv->self, wlr_cursor_shape_v1_name(event->shape));
+}
+
+
 #if ENABLE_GL_DEBUG
 static void GLAPIENTRY
 on_gl_message_callback (G_GNUC_UNUSED GLenum source,
@@ -2743,6 +2760,11 @@ casilda_compositor_wlr_init (CasildaCompositorPrivate *priv)
   priv->request_activate.notify = server_request_activate;
   wl_signal_add (&priv->xdg_activation->events.request_activate, &priv->request_activate);
 
+  /* Set up cursor-shape-v1 */
+  priv->cursor_shape_manager = wlr_cursor_shape_manager_v1_create (priv->wl_display, 1);
+  priv->request_set_shape.notify = server_request_set_shape;
+  wl_signal_add (&priv->cursor_shape_manager->events.request_set_shape, &priv->request_set_shape);
+
   /* Configure seat */
   priv->seat = wlr_seat_create (priv->wl_display, "seat0");
   priv->request_set_selection.notify = seat_request_set_selection;
@@ -2785,7 +2807,7 @@ casilda_compositor_new (const gchar *socket)
  * Create a client socket file descriptor connected to this compositor ready to use by passing it to a client with
  * WAYLAND_SOCKET environment variable.
  * Once the returned FD is passed to the client it must be closed on the parent otherwise the client windows
- * wont get destroyed if the client looses the connection to the server.
+ * will not get destroyed if the client looses the connection to the server.
  *
  * Returns: a socket FD connected to the compositor
  */
