@@ -13,7 +13,7 @@ activate (GtkApplication *app, G_GNUC_UNUSED gpointer  user_data)
 
   window = gtk_application_window_new (app);
   gtk_window_set_title (GTK_WINDOW (window), "Casilda Compositor");
-  gtk_window_set_default_size (GTK_WINDOW (window), 800, 600);
+  gtk_window_set_default_size (GTK_WINDOW (window), 1024, 768);
 
   if (socket)
     g_message ("Listening on %s", socket);
