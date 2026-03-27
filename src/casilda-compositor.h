@@ -43,6 +43,3 @@ gboolean           casilda_compositor_spawn_async (CasildaCompositor *compositor
                                                    gpointer user_data,
                                                    GPid *child_pid,
                                                    GError **error);
-
-void               casilda_compositor_set_scrollable (CasildaCompositor *compositor,
-                                                      gboolean scrollable);
