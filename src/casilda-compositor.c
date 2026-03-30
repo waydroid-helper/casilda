@@ -802,7 +802,9 @@ casilda_compositor_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
 
   if (priv->frame_clock_updating)
     {
-      gdk_frame_clock_end_updating (priv->frame_clock);
+      if (priv->frame_clock)
+        gdk_frame_clock_end_updating (priv->frame_clock);
+
       priv->frame_clock_updating = FALSE;
     }
 
@@ -812,7 +814,7 @@ casilda_compositor_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
 static void
 casilda_compositor_queue_draw (CasildaCompositorPrivate *priv)
 {
-  if (!priv->frame_clock_updating)
+  if (priv->frame_clock && !priv->frame_clock_updating)
     {
       priv->frame_clock_updating = TRUE;
       gdk_frame_clock_begin_updating (priv->frame_clock);
@@ -1917,6 +1919,7 @@ casilda_compositor_finalize (GObject *object)
   wl_list_remove (&priv->new_xdg_popup.link);
   wl_list_remove (&priv->request_activate.link);
   wl_list_remove (&priv->request_set_selection.link);
+  wl_list_remove (&priv->request_set_shape.link);
 
   wl_list_remove (&priv->on_request_cursor.link);
 
