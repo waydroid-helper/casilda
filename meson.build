@@ -16,14 +16,8 @@ version_split = meson.project_version().split('.')
 epoxy_dep = dependency('epoxy', version: '>=1.5')
 gtk4_dep = dependency('gtk4', version: '>= 4.14')
 pixman_dep = dependency('pixman-1', version: '>=0.42.0')
-wayland_protocols_deps = dependency('wayland-protocols',
-  version: '>=1.32',
-  fallback: 'wayland-protocols',
-  default_options: ['tests=false'],
-)
-wayland_scanner_dep = dependency('wayland-scanner', native: true)
 wayland_server_dep = dependency('wayland-server', version: '>=1.22')
-wlroots_dep = dependency('wlroots-0.19', version: '>= 0.19')
+wlroots_dep = dependency('wlroots-0.20', version: '>= 0.20')
 x11_xcb_dep = dependency('x11-xcb', version: '>=1.8.7', required : false)
 xkbcommon_x11_dep = dependency('xkbcommon-x11', version: '>=1.5', required : false)
 xkbcommon = dependency(

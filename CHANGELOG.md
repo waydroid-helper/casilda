@@ -7,6 +7,23 @@ packaging changes like new dependencies or build system changes.
 Casilda used even/odd minor numbers to differentiate between stable and
 development releases.
 
+## Unreleased
+
+2026-03-31 - 1.2.2 Bugfix release
+
+ - Add basic fractional scale support
+ - Add viewporter support
+ - Add support for cursor shape
+
+### Issues
+
+ - Fix issue #13 "Wrong cursor size on client windows"
+
+### Packaging
+
+ - Casilda now depends on wlroots 0.20 instead of 0.19
+ - Use wlroots headers instead of using wayland_scanner for protocol headers
+
 ## 1.2.1
 
 2026-03-17 - 1.2.1 Bugfix release

@@ -24,42 +24,14 @@ casilda_headers += configure_file(
   install_dir: get_option('includedir') / 'casilda',
 )
 
-wayland_scanner = find_program(
-  wayland_scanner_dep.get_variable('wayland_scanner'),
-  native: true,
-)
-
 casilda_deps = [
   gtk4_dep,
   wlroots_dep,
   xkbcommon,
   wayland_server_dep,
   epoxy_dep,
-  wayland_server_dep,
   pixman_dep
 ]
-
-wl_protocols_dir = wayland_protocols_deps.get_variable('pkgdatadir')
-wl_stable_protocols_dir = wl_protocols_dir / 'stable'
-
-generated_protocols = [
-  ['stable/xdg-shell', 'xdg-shell'],
-  ['staging/cursor-shape', 'cursor-shape-v1']
-]
-
-wayland_protocol_sources = []
-
-foreach data: generated_protocols
-  proto_dir = data[0]
-  proto_name = data[1]
-
-  wayland_protocol_sources += custom_target(
-    '@0@_@1@'.format(proto_name, 'server-header'),
-    command: [ wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@' ],
-    input: wl_protocols_dir / proto_dir / proto_name + '.xml',
-    output: proto_name + '-protocol.h',
-  )
-endforeach
 
 lib_c_args = []
 if xkbcommon_x11_dep.found() and x11_xcb_dep.found()
@@ -71,8 +43,7 @@ endif
 # https://mesonbuild.com/Reference-manual_functions.html#shared_library_version
 casilda_lib = shared_library('casilda-' + api_version,
   sources: [
-    casilda_sources,
-    wayland_protocol_sources,
+    casilda_sources
   ],
   version: api_version,
   soversion: api_version.split('.')[0],

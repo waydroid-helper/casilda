@@ -192,7 +192,6 @@
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/types/wlr_viewporter.h>
 #include <wlr/types/wlr_fractional_scale_v1.h>
-#include "xdg-shell-protocol.h"
 #include <xkbcommon/xkbcommon.h>
 
 #include <gtk/gtk.h>
@@ -208,7 +207,7 @@
 #include <xkbcommon/xkbcommon-x11.h>
 #endif
 
-#include "casilda-compositor.h"
+#include "casilda.h"
 #include "casilda-wayland-source.h"
 
 /* Auto free helpers */
@@ -263,6 +262,7 @@ typedef struct
   struct wlr_pointer  pointer;
   struct wlr_backend  backend;
   struct wlr_output   output;
+  struct wl_listener  output_bind;
 
   /* wlr interfaces */
   struct wlr_backend_impl backend_impl;
@@ -1655,6 +1655,15 @@ casilda_compositor_output_destroy (G_GNUC_UNUSED struct wlr_output *wlr_output)
 }
 
 static void
+output_handle_bind(G_GNUC_UNUSED struct wl_listener *listener, void *data)
+{
+  const struct wlr_output_event_bind *e = data;
+  struct wlr_output *o = e->output;
+
+  wl_output_send_geometry(e->resource, 0, 0, o->phys_width, o->phys_height, o->subpixel, o->make, o->model, o->transform);
+}
+
+static void
 casilda_compositor_backend_init (CasildaCompositorPrivate *priv)
 {
   /* Backend implementation */
@@ -1689,9 +1698,16 @@ casilda_compositor_output_init (CasildaCompositorPrivate *priv)
                    wl_display_get_event_loop (priv->wl_display),
                    &state);
 
+  /* Gtk Inspector uses make and model in the monitor information pane */
+  priv->output.make = g_strdup("Casilda");
+  priv->output.model = g_strdup(CASILDA_VERSION_S);
+
+  wl_signal_add (&priv->output.events.bind, &priv->output_bind);
+  priv->output_bind.notify = output_handle_bind;
+
   /* Set a name */
   wlr_output_set_name (&priv->output, "CasildaCompositor");
-  wlr_output_set_description (&priv->output, "CasildaCompositor output");
+  wlr_output_set_description (&priv->output, "Wayland compositor widget for Gtk 4");
 
   /* Init output rendering */
   wlr_output_init_render (&priv->output, priv->allocator, priv->renderer);
@@ -1915,6 +1931,7 @@ casilda_compositor_finalize (GObject *object)
   CasildaCompositorPrivate *priv = GET_PRIVATE (object);
 
   /* Unlink signals */
+  wl_list_remove (&priv->output_bind.link);
   wl_list_remove (&priv->new_xdg_toplevel.link);
   wl_list_remove (&priv->new_xdg_popup.link);
   wl_list_remove (&priv->request_activate.link);
@@ -2764,7 +2781,7 @@ casilda_compositor_wlr_init (CasildaCompositorPrivate *priv)
   wl_signal_add (&priv->xdg_activation->events.request_activate, &priv->request_activate);
 
   /* Set up cursor-shape-v1 */
-  priv->cursor_shape_manager = wlr_cursor_shape_manager_v1_create (priv->wl_display, 1);
+  priv->cursor_shape_manager = wlr_cursor_shape_manager_v1_create (priv->wl_display, 2);
   priv->request_set_shape.notify = server_request_set_shape;
   wl_signal_add (&priv->cursor_shape_manager->events.request_set_shape, &priv->request_set_shape);
 
