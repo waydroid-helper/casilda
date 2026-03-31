@@ -2751,8 +2751,8 @@ casilda_compositor_wlr_init (CasildaCompositorPrivate *priv)
   wlr_viewporter_create (priv->wl_display);
   wlr_fractional_scale_manager_v1_create (priv->wl_display, 1);
 
-  /* Set up xdg-shell version 3 */
-  priv->xdg_shell = wlr_xdg_shell_create (priv->wl_display, 3);
+  /* Set up xdg-shell version 6, needed for WM Capabilities */
+  priv->xdg_shell = wlr_xdg_shell_create (priv->wl_display, 6);
   priv->new_xdg_toplevel.notify = server_new_xdg_toplevel;
   wl_signal_add (&priv->xdg_shell->events.new_toplevel, &priv->new_xdg_toplevel);
   priv->new_xdg_popup.notify = server_new_xdg_popup;
