@@ -7,7 +7,9 @@ packaging changes like new dependencies or build system changes.
 Casilda used even/odd minor numbers to differentiate between stable and
 development releases.
 
-## Unreleased
+## 1.2.2
+
+2026-04-03 - 1.2.2 Bugfix release
 
  - Add basic fractional scale support
  - Add viewporter support
