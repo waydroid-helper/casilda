@@ -9,20 +9,20 @@ development releases.
 
 ## Unreleased
 
-2026-03-31 - 1.2.2 Bugfix release
-
  - Add basic fractional scale support
  - Add viewporter support
  - Add support for cursor shape
+ - Forward keyboard layout changes to clients.
 
 ### Issues
 
  - Fix issue #13 "Wrong cursor size on client windows"
+ - Fix issue #5 "Track keymap layout changes"
 
 ### Packaging
 
  - Casilda now depends on wlroots 0.20 instead of 0.19
- - Use wlroots headers instead of using wayland_scanner for protocol headers
+ - Use installed headers instead of using wayland_scanner to generate them
 
 ## 1.2.1
 
