@@ -284,6 +284,9 @@ typedef struct
 
   GHashTable                   *toplevel_state;
 
+  /* Widget logical coordinates in root surface */
+  gdouble surface_origin_x, surface_origin_y;
+
   /* Toplevel resize state */
   gdouble                    pointer_x, pointer_y; /* Current pointer position */
   CasildaCompositorToplevel *grabbed_toplevel;
@@ -646,26 +649,43 @@ static void texture_debug_add_weak (gpointer object)
 #endif
 
 typedef struct {
+  CasildaCompositorPrivate *priv;
   GtkSnapshot *snapshot;
-  GdkGLContext *gl_context;
   struct timespec now;
+  gint scroll_offset_x;
+  gint scroll_offset_y;
+  gint parent_x;
+  gint parent_y;
 } SnapshotData;
 
 static void
 snapshot_surfaces (struct wlr_surface *surface, int sx, int sy, void *data)
 {
   SnapshotData *sdata = data;
-  struct wlr_texture *texture = wlr_surface_get_texture (surface);
-  gint w, h;
+  CasildaCompositorPrivate *priv = sdata->priv;
+  g_autoptr(GdkTexture) texture =  NULL;
+  gfloat scale = priv->output.scale;
 
-  g_autoptr(GdkTexture) tex = wlr_texture_as_gdk (texture, sdata->gl_context, &surface->buffer_damage, surface->data);
-  texture_debug_add_weak (tex);
+  texture = wlr_texture_as_gdk (wlr_surface_get_texture (surface), priv->gl_context, &surface->buffer_damage, surface->data);
+  texture_debug_add_weak (texture);
 
-  w = gdk_texture_get_width (tex);
-  h = gdk_texture_get_height (tex);
+  gint w = gdk_texture_get_width (texture);
+  gint h = gdk_texture_get_height (texture);
 
   gtk_snapshot_save (sdata->snapshot);
-  gtk_snapshot_translate (sdata->snapshot, &GRAPHENE_POINT_INIT (sx, sy));
+
+  /* Calculate subsurface origin with parent surface coordinates and scroll offset */
+  gfloat x = (sdata->parent_x + sx) - sdata->scroll_offset_x;
+  gfloat y = (sdata->parent_y + sy) - sdata->scroll_offset_y;
+
+  /* Snap logical coordinates to device pixel grid */
+  if (scale > 1.0)
+    {
+      x = floorf ((x + priv->surface_origin_x) * scale) / scale - priv->surface_origin_x;
+      y = floorf ((y + priv->surface_origin_y) * scale) / scale - priv->surface_origin_y;
+    }
+
+  gtk_snapshot_translate (sdata->snapshot, &GRAPHENE_POINT_INIT (x, y));
 
   if (surface->current.viewport.has_src)
     {
@@ -679,7 +699,7 @@ snapshot_surfaces (struct wlr_surface *surface, int sx, int sy, void *data)
       h = surface->current.viewport.dst_height;
     }
 
-  gdk_paintable_snapshot (GDK_PAINTABLE (tex), sdata->snapshot, w, h);
+  gdk_paintable_snapshot (GDK_PAINTABLE (texture), sdata->snapshot, w, h);
 
   if (surface->current.viewport.has_src)
     gtk_snapshot_pop (sdata->snapshot);
@@ -688,16 +708,15 @@ snapshot_surfaces (struct wlr_surface *surface, int sx, int sy, void *data)
 
   wlr_surface_send_frame_done (surface, &sdata->now);
 
-  g_set_object (&surface->data, tex);
+  g_set_object (&surface->data, texture);
 }
 
 static void
 snapshot_surface (struct wlr_surface *surface, SnapshotData *data, gint x, gint y)
 {
-  gtk_snapshot_save (data->snapshot);
-  gtk_snapshot_translate (data->snapshot, &GRAPHENE_POINT_INIT (x, y));
+  data->parent_x = x;
+  data->parent_y = y;
   wlr_surface_for_each_surface (surface, snapshot_surfaces, data);
-  gtk_snapshot_restore (data->snapshot);
 }
 
 static void
@@ -782,19 +801,29 @@ casilda_compositor_is_scrollable(CasildaCompositorPrivate *priv)
 }
 
 static void
+casilda_compositor_get_surface_origin (CasildaCompositorPrivate *priv, gdouble *x, gdouble *y)
+{
+  GtkRoot *root = gtk_widget_get_root (priv->self);
+  graphene_point_t out_point;
+
+  gtk_native_get_surface_transform(GTK_NATIVE(root), x, y);
+  if (gtk_widget_compute_point (priv->self, GTK_WIDGET (root), &GRAPHENE_POINT_INIT (0, 0), &out_point))
+    {
+      *x += out_point.x;
+      *y += out_point.y;
+    }
+}
+
+static void
 casilda_compositor_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
 {
   CasildaCompositorPrivate *priv = GET_PRIVATE (widget);
-  SnapshotData data = { snapshot, priv->gl_context, {0, } };
-  gint x, y;
+  SnapshotData data = { priv, snapshot, {0, }, 0, 0, 0, 0 };
 
   clock_gettime (CLOCK_MONOTONIC, &data.now);
 
-  /* Translate by scrollable offset */
-  casilda_compositor_get_scroll_offset(priv, &x, &y);
-
-  gtk_snapshot_save (snapshot);
-  gtk_snapshot_translate (snapshot, &GRAPHENE_POINT_INIT (-x, -y));
+  /* Get scrollable offset */
+  casilda_compositor_get_scroll_offset(priv, &data.scroll_offset_x, &data.scroll_offset_y);
 
   /* Iterate all toplevels */
   for (GList *l = g_list_last (priv->toplevels); l; l = g_list_previous (l))
@@ -807,8 +836,6 @@ casilda_compositor_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
 
       priv->frame_clock_updating = FALSE;
     }
-
-  gtk_snapshot_restore (snapshot);
 }
 
 static void
@@ -871,6 +898,9 @@ casilda_compositor_size_allocate (GtkWidget *widget, int w, int h, G_GNUC_UNUSED
 
   w = w * scale;
   h = h * scale;
+
+  /* Compositor origin in root surface */
+  casilda_compositor_get_surface_origin (priv, &priv->surface_origin_x, &priv->surface_origin_y);
 
   if (casilda_compositor_is_scrollable(priv))
     {
