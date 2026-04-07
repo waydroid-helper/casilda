@@ -894,10 +894,8 @@ casilda_compositor_size_allocate (GtkWidget *widget, int w, int h, G_GNUC_UNUSED
 {
   double scale = gdk_surface_get_scale (gtk_native_get_surface (gtk_widget_get_native (widget)));
   CasildaCompositorPrivate *priv = GET_PRIVATE (widget);
+  gint output_width = w, output_height = h;
   struct wlr_output_state state;
-
-  w = w * scale;
-  h = h * scale;
 
   /* Compositor origin in root surface */
   casilda_compositor_get_surface_origin (priv, &priv->surface_origin_x, &priv->surface_origin_y);
@@ -912,13 +910,13 @@ casilda_compositor_size_allocate (GtkWidget *widget, int w, int h, G_GNUC_UNUSED
       /* Update scrollable values */
       compositor_update_adjustment (priv, priv->toplevels);
 
-      w = gtk_adjustment_get_upper (priv->adjustment[GTK_ORIENTATION_HORIZONTAL]);
-      h = gtk_adjustment_get_upper (priv->adjustment[GTK_ORIENTATION_VERTICAL]);
+      output_width = gtk_adjustment_get_upper (priv->adjustment[GTK_ORIENTATION_HORIZONTAL]);
+      output_height = gtk_adjustment_get_upper (priv->adjustment[GTK_ORIENTATION_VERTICAL]);
     }
 
   wlr_output_state_init (&state);
   wlr_output_state_set_enabled (&state, true);
-  wlr_output_state_set_custom_mode (&state, w, h, 0);
+  wlr_output_state_set_custom_mode (&state, output_width * scale, output_height * scale, 0);
   wlr_output_state_set_scale (&state, scale);
   wlr_output_commit_state (&priv->output, &state);
   wlr_output_state_finish (&state);
