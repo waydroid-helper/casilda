@@ -183,6 +183,7 @@
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layer.h>
+#include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/types/wlr_pointer.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_subcompositor.h>
@@ -1736,6 +1737,12 @@ casilda_compositor_output_init (CasildaCompositorPrivate *priv)
   /* Set a name */
   wlr_output_set_name (&priv->output, "CasildaCompositor");
   wlr_output_set_description (&priv->output, "Wayland compositor widget for Gtk 4");
+
+  /* Output manager, needed for Gtk get the right output geometry with fractional scaling */
+  struct wlr_output_layout *output_layout = wlr_output_layout_create (priv->wl_display);
+
+  wlr_output_layout_add_auto (output_layout, &priv->output);
+  wlr_xdg_output_manager_v1_create (priv->wl_display, output_layout);
 
   /* Init output rendering */
   wlr_output_init_render (&priv->output, priv->allocator, priv->renderer);
