@@ -348,6 +348,8 @@ struct CasildaCompositorToplevel
   gint x;
   gint y;
 
+  struct wlr_box last_commit_geometry;
+
   CasildaCompositorToplevelState old_state;
 
   /* This points to priv->toplevel_state[app_id] */
@@ -915,43 +917,49 @@ casilda_compositor_queue_draw (CasildaCompositorPrivate *priv)
   gtk_widget_queue_draw (priv->self);
 }
 
-static void compositor_update_adjustment_toplevel (CasildaCompositorPrivate *priv, CasildaCompositorToplevel *toplevel);
-
 static void
-compositor_update_adjustment (CasildaCompositorPrivate *priv, GList *toplevels)
+compositor_calculate_virtual_size (CasildaCompositorPrivate *priv, GList *toplevels, gint *width, gint *height)
 {
   for (GList *l = toplevels; l; l = g_list_next (l))
     {
       CasildaCompositorToplevel *toplevel = l->data;
+      struct wlr_box *tbox = NULL;
 
-      compositor_update_adjustment_toplevel (priv, toplevel);
+      if (!toplevel->xdg_toplevel)
+        continue;
+
+      tbox = &toplevel->xdg_toplevel->base->geometry;
+
+      gint w = toplevel->x + tbox->width;
+      gint h = toplevel->y + tbox->height;
+
+      if (w > *width)
+        *width = w;
+
+      if (h > *height)
+        *height = h;
 
       if (toplevel->toplevels)
-        compositor_update_adjustment (priv, toplevel->toplevels);
+        compositor_calculate_virtual_size (priv, toplevel->toplevels, width, height);
     }
 }
 
 static void
-compositor_update_adjustment_toplevel (CasildaCompositorPrivate *priv, CasildaCompositorToplevel *toplevel)
+compositor_update_scrollable_adjustment (CasildaCompositorPrivate *priv)
 {
-  struct wlr_box tbox = {0, };
-
-  if (!casilda_compositor_is_scrollable(priv) || !toplevel->xdg_toplevel)
+  if (!casilda_compositor_is_scrollable (priv))
     return;
 
-  tbox = toplevel->xdg_toplevel->base->geometry;
+  gint w = gtk_widget_get_width (priv->self);
+  gint h = gtk_widget_get_height (priv->self);
 
-  gint w = toplevel->x + tbox.width;
-  gint h = toplevel->y + tbox.height;
+  gtk_adjustment_set_page_size (priv->adjustment[GTK_ORIENTATION_HORIZONTAL], w);
+  gtk_adjustment_set_page_size (priv->adjustment[GTK_ORIENTATION_VERTICAL], h);
 
-  if (w > gtk_adjustment_get_upper (priv->adjustment[GTK_ORIENTATION_HORIZONTAL]))
-    gtk_adjustment_set_upper (priv->adjustment[GTK_ORIENTATION_HORIZONTAL], w);
+  compositor_calculate_virtual_size (priv, priv->toplevels, &w, &h);
 
-  if (h > gtk_adjustment_get_upper (priv->adjustment[GTK_ORIENTATION_VERTICAL]))
-    gtk_adjustment_set_upper (priv->adjustment[GTK_ORIENTATION_VERTICAL], h);
-
-  if (toplevel->toplevels)
-    compositor_update_adjustment (priv, toplevel->toplevels);
+  gtk_adjustment_set_upper (priv->adjustment[GTK_ORIENTATION_HORIZONTAL], w);
+  gtk_adjustment_set_upper (priv->adjustment[GTK_ORIENTATION_VERTICAL], h);
 }
 
 static void
@@ -965,13 +973,8 @@ casilda_compositor_size_allocate (GtkWidget *widget, int w, int h, G_GNUC_UNUSED
 
   if (casilda_compositor_is_scrollable(priv))
     {
-      gtk_adjustment_set_page_size (priv->adjustment[GTK_ORIENTATION_HORIZONTAL], w);
-      gtk_adjustment_set_page_size (priv->adjustment[GTK_ORIENTATION_VERTICAL], h);
-      gtk_adjustment_set_upper (priv->adjustment[GTK_ORIENTATION_HORIZONTAL], w);
-      gtk_adjustment_set_upper (priv->adjustment[GTK_ORIENTATION_VERTICAL], h);
-
       /* Update scrollable values */
-      compositor_update_adjustment (priv, priv->toplevels);
+      compositor_update_scrollable_adjustment (priv);
 
       output_width = gtk_adjustment_get_upper (priv->adjustment[GTK_ORIENTATION_HORIZONTAL]);
       output_height = gtk_adjustment_get_upper (priv->adjustment[GTK_ORIENTATION_VERTICAL]);
@@ -1131,7 +1134,7 @@ casilda_compositor_toplevel_set_position (CasildaCompositorToplevel *toplevel, g
 
   casilda_compositor_queue_draw (toplevel->priv);
 
-  compositor_update_adjustment_toplevel (toplevel->priv, toplevel);
+  compositor_update_scrollable_adjustment (toplevel->priv);
 }
 
 static void
@@ -2336,6 +2339,17 @@ xdg_toplevel_commit (struct wl_listener *listener, G_GNUC_UNUSED void *data)
 
   if (toplevel->xdg_toplevel->base->initial_commit)
     wlr_xdg_toplevel_set_size (toplevel->xdg_toplevel, 0, 0);
+  else
+    {
+      struct wlr_box *geometry = &toplevel->xdg_toplevel->base->geometry;
+
+      /* Update scrollable adjustment if window size changed */
+      if (toplevel->last_commit_geometry.width != geometry->width || toplevel->last_commit_geometry.height != geometry->height)
+        {
+          toplevel->last_commit_geometry = *geometry;
+          compositor_update_scrollable_adjustment (toplevel->priv);
+        }
+    }
 
   casilda_compositor_queue_draw (toplevel->priv);
   toplevel->needs_update = TRUE;
