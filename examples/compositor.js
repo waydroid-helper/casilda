@@ -21,8 +21,8 @@ let CasildaApplication = GObject.registerClass({},
         let window = new Gtk.ApplicationWindow({
             application: this,
             title: 'Casilda Compositor',
-            default_width: 800,
-            default_height: 600,
+            default_width: 1024,
+            default_height: 768,
             child: compositor
         });
 

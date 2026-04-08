@@ -18,8 +18,8 @@ class CasildaApplication(Gtk.Application):
         window = Gtk.ApplicationWindow(
             application=self,
             title="Casilda Compositor",
-            default_width=800,
-            default_height=600,
+            default_width=1024,
+            default_height=768,
             child=compositor
         )
 
