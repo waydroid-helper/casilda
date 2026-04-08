@@ -1,7 +1,7 @@
 /*
  * Casilda Wayland Compositor Widget
  *
- * Copyright (C) 2024-2025  Juan Pablo Ugarte
+ * Copyright (C) 2024-2026  Juan Pablo Ugarte
  *
  * This library is free software; you can redistribute it and/or
  * modify it under the terms of the GNU Lesser General Public
@@ -270,23 +270,22 @@ typedef struct
   struct wlr_output_impl  output_impl;
 
   /* XDG shell */
-  struct wlr_xdg_shell *xdg_shell;
   struct wl_listener    new_xdg_toplevel;
   struct wl_listener    new_xdg_popup;
   GList                *toplevels;
 
   /* XDG activation */
-  struct wlr_xdg_activation_v1 *xdg_activation;
-  struct wl_listener            request_activate;
+  struct wl_listener    request_activate;
 
   /* cursor-shape-v1 protocol */
-  struct wlr_cursor_shape_manager_v1 *cursor_shape_manager;
-  struct wl_listener                  request_set_shape;
+  struct wl_listener    request_set_shape;
 
-  GHashTable                   *toplevel_state;
+  GHashTable            *toplevel_state;
 
   /* Widget logical coordinates in root surface */
+  GdkSurface *root_surface;
   gdouble surface_origin_x, surface_origin_y;
+  gdouble scale;
 
   /* Toplevel resize state */
   gdouble                    pointer_x, pointer_y; /* Current pointer position */
@@ -307,8 +306,6 @@ typedef struct
   gint               hotspot_y;
   GdkTexture        *cursor_gdk_texture;
   GdkCursor         *cursor_gdk_cursor;
-
-  struct sockaddr_un  abstract_socket;
 
   /* GObject properties */
   gchar       *socket;
@@ -634,15 +631,15 @@ static gint texture_count = 0;
 static void texture_weak_ref_callback (G_GNUC_UNUSED gpointer data, GObject* object)
 {
   texture_count--;
-  g_message("%s object=%p texture_count=%d", __func__, object, texture_count);
+  g_message ("%s object=%p texture_count=%d", __func__, object, texture_count);
 }
 
 static void texture_debug_add_weak (gpointer object)
 {
-  g_object_weak_ref(G_OBJECT(object), texture_weak_ref_callback, NULL);
+  g_object_weak_ref (G_OBJECT(object), texture_weak_ref_callback, NULL);
   texture_count++;
 
-  g_message("%s object=%p texture_count=%d", __func__, object, texture_count);
+  g_message ("%s object=%p texture_count=%d", __func__, object, texture_count);
 }
 
 #else
@@ -665,7 +662,7 @@ snapshot_surfaces (struct wlr_surface *surface, int sx, int sy, void *data)
   SnapshotData *sdata = data;
   CasildaCompositorPrivate *priv = sdata->priv;
   g_autoptr(GdkTexture) texture =  NULL;
-  gfloat scale = priv->output.scale;
+  gfloat scale = priv->scale;
 
   texture = wlr_texture_as_gdk (wlr_surface_get_texture (surface), priv->gl_context, &surface->buffer_damage, surface->data);
   texture_debug_add_weak (texture);
@@ -691,6 +688,7 @@ snapshot_surfaces (struct wlr_surface *surface, int sx, int sy, void *data)
   if (surface->current.viewport.has_src)
     {
       struct wlr_fbox *src = &surface->current.viewport.src;
+      /* FIXME: this was never tested since Gtk clients do no seems to use it */
       gtk_snapshot_push_clip (sdata->snapshot, &GRAPHENE_RECT_INIT (src->x, src->y, src->width, src->height));
     }
 
@@ -782,7 +780,7 @@ casilda_compositor_snapshot_toplevel (CasildaCompositorToplevel *toplevel, Snaps
 }
 
 static void
-casilda_compositor_get_scroll_offset(CasildaCompositorPrivate *priv, gint *x, gint *y)
+casilda_compositor_get_scroll_offset (CasildaCompositorPrivate *priv, gint *x, gint *y)
 {
   if (priv->adjustment[GTK_ORIENTATION_HORIZONTAL])
     *x = gtk_adjustment_get_value (priv->adjustment[GTK_ORIENTATION_HORIZONTAL]);
@@ -796,22 +794,88 @@ casilda_compositor_get_scroll_offset(CasildaCompositorPrivate *priv, gint *x, gi
 }
 
 static inline gboolean
-casilda_compositor_is_scrollable(CasildaCompositorPrivate *priv)
+casilda_compositor_is_scrollable (CasildaCompositorPrivate *priv)
 {
   return priv->adjustment[GTK_ORIENTATION_HORIZONTAL] && priv->adjustment[GTK_ORIENTATION_VERTICAL];
 }
 
 static void
-casilda_compositor_get_surface_origin (CasildaCompositorPrivate *priv, gdouble *x, gdouble *y)
+casilda_compositor_set_output_resolution (CasildaCompositorPrivate *priv, gint output_width, gint output_height)
+{
+  struct wlr_output_state state;
+
+  wlr_output_state_init (&state);
+  wlr_output_state_set_enabled (&state, true);
+  wlr_output_state_set_custom_mode (&state, output_width * priv->scale, output_height * priv->scale, 0);
+  wlr_output_state_set_scale (&state, priv->scale);
+  wlr_output_commit_state (&priv->output, &state);
+  wlr_output_state_finish (&state);
+}
+
+static void
+casilda_compositor_toplevel_notify_scale (CasildaCompositorPrivate *priv, CasildaCompositorToplevel *toplevel)
+{
+  wlr_fractional_scale_v1_notify_scale (toplevel->xdg_toplevel->base->surface, priv->scale);
+
+  for (GList *l = toplevel->toplevels; l; l = g_list_next (l))
+    casilda_compositor_toplevel_notify_scale (priv, l->data);
+
+  for (GList *l = toplevel->popups; l; l = g_list_next (l))
+    {
+      CasildaCompositorPopup *popup = l->data;
+      wlr_fractional_scale_v1_notify_scale (popup->xdg_popup->base->surface, priv->scale);
+    }
+}
+
+static void
+on_root_surface_notify (GObject *object, G_GNUC_UNUSED GParamSpec *spec, GtkWidget *compositor)
+{
+  CasildaCompositorPrivate *priv = GET_PRIVATE (compositor);
+  GdkSurface *surface = GDK_SURFACE (object);
+
+  priv->scale = gdk_surface_get_scale (surface);
+
+  casilda_compositor_set_output_resolution (priv, gtk_widget_get_width (compositor), gtk_widget_get_height (compositor));
+
+  /* Update scale */
+  for (GList *l = priv->toplevels; l; l = g_list_next (l))
+    casilda_compositor_toplevel_notify_scale (priv, l->data);
+
+}
+
+static void
+casilda_compositor_update_native_data (CasildaCompositorPrivate *priv)
 {
   GtkRoot *root = gtk_widget_get_root (priv->self);
   graphene_point_t out_point;
+  GdkSurface *surface;
 
-  gtk_native_get_surface_transform(GTK_NATIVE(root), x, y);
+  if (!root)
+    return;
+
+  surface = gtk_native_get_surface (GTK_NATIVE (root));
+
+  if (priv->root_surface != surface)
+    {
+      if (priv->root_surface)
+        g_signal_handlers_disconnect_by_func (priv->root_surface, on_root_surface_notify, priv->self);
+
+      priv->root_surface = surface;
+
+      g_signal_connect_object (surface, "notify::scale", G_CALLBACK (on_root_surface_notify), priv->self, G_CONNECT_DEFAULT);
+    }
+
+  /* Get scale */
+  priv->scale = gdk_surface_get_scale (surface);
+
+  /* Get native surface transform */
+  gtk_native_get_surface_transform (GTK_NATIVE (root), &priv->surface_origin_x, &priv->surface_origin_y);
+
+  /* Add widget offset */
   if (gtk_widget_compute_point (priv->self, GTK_WIDGET (root), &GRAPHENE_POINT_INIT (0, 0), &out_point))
     {
-      *x += out_point.x;
-      *y += out_point.y;
+      priv->surface_origin_x += out_point.x;
+      priv->surface_origin_y += out_point.y;
     }
 }
 
@@ -893,13 +957,11 @@ compositor_update_adjustment_toplevel (CasildaCompositorPrivate *priv, CasildaCo
 static void
 casilda_compositor_size_allocate (GtkWidget *widget, int w, int h, G_GNUC_UNUSED int b)
 {
-  double scale = gdk_surface_get_scale (gtk_native_get_surface (gtk_widget_get_native (widget)));
   CasildaCompositorPrivate *priv = GET_PRIVATE (widget);
   gint output_width = w, output_height = h;
-  struct wlr_output_state state;
 
-  /* Compositor origin in root surface */
-  casilda_compositor_get_surface_origin (priv, &priv->surface_origin_x, &priv->surface_origin_y);
+  /* Update scale and compositor origin in root surface */
+  casilda_compositor_update_native_data (priv);
 
   if (casilda_compositor_is_scrollable(priv))
     {
@@ -915,12 +977,7 @@ casilda_compositor_size_allocate (GtkWidget *widget, int w, int h, G_GNUC_UNUSED
       output_height = gtk_adjustment_get_upper (priv->adjustment[GTK_ORIENTATION_VERTICAL]);
     }
 
-  wlr_output_state_init (&state);
-  wlr_output_state_set_enabled (&state, true);
-  wlr_output_state_set_custom_mode (&state, output_width * scale, output_height * scale, 0);
-  wlr_output_state_set_scale (&state, scale);
-  wlr_output_commit_state (&priv->output, &state);
-  wlr_output_state_finish (&state);
+  casilda_compositor_set_output_resolution (priv, output_width, output_height);
 
   /* Resize maximized/fullscreen windows */
   for (GList *l = priv->toplevels; l; l = g_list_next (l))
@@ -1295,7 +1352,7 @@ casilda_compositor_handle_pointer_motion (CasildaCompositorPrivate *priv)
           priv->grabbed_toplevel->old_state.x = priv->pointer_x - priv->grab_x;
           priv->grabbed_toplevel->old_state.y = priv->pointer_y - priv->grab_y;
           priv->grabbed_toplevel->xdg_toplevel->requested.maximized = FALSE;
-          casilda_compositor_toplevel_toggle_maximize_fullscreen(priv->grabbed_toplevel, FALSE);
+          casilda_compositor_toplevel_toggle_maximize_fullscreen (priv->grabbed_toplevel, FALSE);
           return;
         }
 
@@ -2340,7 +2397,7 @@ xdg_subsurface_new_subsurface (struct wl_listener *listener, void *data)
   subsurface->destroy.notify = xdg_subsurface_destroy;
   wl_signal_add (&wlr_subsurface->events.destroy, &subsurface->destroy);
 
-  wlr_fractional_scale_v1_notify_scale(wlr_subsurface->surface, subsurface->priv->output.scale);
+  wlr_fractional_scale_v1_notify_scale(wlr_subsurface->surface, subsurface->priv->scale);
 }
 
 
@@ -2539,7 +2596,7 @@ server_new_xdg_toplevel (struct wl_listener *listener, void *data)
   toplevel->set_app_id.notify = xdg_toplevel_set_app_id;
   wl_signal_add (&xdg_toplevel->events.set_app_id, &toplevel->set_app_id);
 
-  wlr_fractional_scale_v1_notify_scale(xdg_toplevel->base->surface, priv->output.scale);
+  wlr_fractional_scale_v1_notify_scale(xdg_toplevel->base->surface, priv->scale);
 }
 
 static void
@@ -2622,7 +2679,7 @@ server_new_xdg_popup (G_GNUC_UNUSED struct wl_listener *listener, void *data)
 
   compositor_subsurfaces_init (&popup->subsurfaces, xdg_popup->base->surface);
 
-  wlr_fractional_scale_v1_notify_scale(xdg_popup->base->surface, priv->output.scale);
+  wlr_fractional_scale_v1_notify_scale(xdg_popup->base->surface, priv->scale);
 
   casilda_compositor_queue_draw (popup->priv);
 }
@@ -2795,21 +2852,21 @@ casilda_compositor_wlr_init (CasildaCompositorPrivate *priv)
   wlr_fractional_scale_manager_v1_create (priv->wl_display, 1);
 
   /* Set up xdg-shell version 6, needed for WM Capabilities */
-  priv->xdg_shell = wlr_xdg_shell_create (priv->wl_display, 6);
+  struct wlr_xdg_shell *xdg_shell = wlr_xdg_shell_create (priv->wl_display, 6);
   priv->new_xdg_toplevel.notify = server_new_xdg_toplevel;
-  wl_signal_add (&priv->xdg_shell->events.new_toplevel, &priv->new_xdg_toplevel);
+  wl_signal_add (&xdg_shell->events.new_toplevel, &priv->new_xdg_toplevel);
   priv->new_xdg_popup.notify = server_new_xdg_popup;
-  wl_signal_add (&priv->xdg_shell->events.new_popup, &priv->new_xdg_popup);
+  wl_signal_add (&xdg_shell->events.new_popup, &priv->new_xdg_popup);
 
   /* Set up xdg-activation */
-  priv->xdg_activation = wlr_xdg_activation_v1_create (priv->wl_display);
+  struct wlr_xdg_activation_v1 *xdg_activation = wlr_xdg_activation_v1_create (priv->wl_display);
   priv->request_activate.notify = server_request_activate;
-  wl_signal_add (&priv->xdg_activation->events.request_activate, &priv->request_activate);
+  wl_signal_add (&xdg_activation->events.request_activate, &priv->request_activate);
 
   /* Set up cursor-shape-v1 */
-  priv->cursor_shape_manager = wlr_cursor_shape_manager_v1_create (priv->wl_display, 2);
+  struct wlr_cursor_shape_manager_v1 *cursor_shape_manager = wlr_cursor_shape_manager_v1_create (priv->wl_display, 2);
   priv->request_set_shape.notify = server_request_set_shape;
-  wl_signal_add (&priv->cursor_shape_manager->events.request_set_shape, &priv->request_set_shape);
+  wl_signal_add (&cursor_shape_manager->events.request_set_shape, &priv->request_set_shape);
 
   /* Configure seat */
   priv->seat = wlr_seat_create (priv->wl_display, "seat0");
