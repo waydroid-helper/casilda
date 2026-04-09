@@ -7,6 +7,18 @@ packaging changes like new dependencies or build system changes.
 Casilda used even/odd minor numbers to differentiate between stable and
 development releases.
 
+## 1.2.3
+
+2026-04-08 - 1.2.3 Second bugfix release
+
+ - Snap textures to device pixel grid on fractional scale
+ - Improve virtual size calculation
+ - Fix maximized/fullscreen autoresize on compositor size allocation
+
+### Issues
+
+ - #14 "Support for fractional scaling snap to device grid"
+
 ## 1.2.2
 
 2026-04-03 - 1.2.2 Bugfix release
