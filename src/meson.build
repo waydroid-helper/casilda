@@ -2,6 +2,7 @@ api_version = '1.0'
 
 casilda_sources = [
   'casilda-compositor.c',
+  'casilda-compositor-buffers.c',
   'casilda-wayland-source.c',
 ]
 
@@ -29,7 +30,6 @@ casilda_deps = [
   wlroots_dep,
   xkbcommon,
   wayland_server_dep,
-  epoxy_dep,
   pixman_dep
 ]
 

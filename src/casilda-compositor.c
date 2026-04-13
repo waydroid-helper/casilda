@@ -164,7 +164,6 @@
 
 #include <sys/socket.h>
 #include <sys/un.h>
-#include <epoxy/egl.h>
 #include <linux/input-event-codes.h>
 #include <wayland-server-core.h>
 #include <wlr/backend.h>
@@ -172,12 +171,6 @@
 #include <wlr/interfaces/wlr_keyboard.h>
 #include <wlr/interfaces/wlr_output.h>
 #include <wlr/interfaces/wlr_pointer.h>
-#include <wlr/render/allocator.h>
-#include <wlr/render/egl.h>
-#include <wlr/render/gles2.h>
-#include <wlr/render/pixman.h>
-#include <wlr/render/wlr_renderer.h>
-#include <wlr/render/wlr_texture.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_keyboard.h>
@@ -209,15 +202,8 @@
 #endif
 
 #include "casilda.h"
+#include "casilda-private.h"
 #include "casilda-wayland-source.h"
-
-/* Auto free helpers */
-typedef struct wlr_texture      WlrTexture;
-typedef struct wlr_output_state WlrOutputState;
-G_DEFINE_AUTOPTR_CLEANUP_FUNC (WlrTexture, wlr_texture_destroy);
-G_DEFINE_AUTO_CLEANUP_CLEAR_FUNC (WlrOutputState, wlr_output_state_finish);
-G_DEFINE_AUTOPTR_CLEANUP_FUNC (cairo_surface_t, cairo_surface_destroy);
-G_DEFINE_AUTOPTR_CLEANUP_FUNC (pixman_image_t, pixman_image_unref);
 
 typedef enum {
   CASILDA_POINTER_MODE_FOWARD,
@@ -253,10 +239,6 @@ typedef struct
 
   /* Wayland display */
   struct wl_display *wl_display;
-
-  /* wlroots objects */
-  struct wlr_renderer     *renderer;
-  struct wlr_allocator    *allocator;
 
   /* Custom wlr objects */
   struct wlr_keyboard keyboard;
@@ -422,184 +404,10 @@ static void casilda_compositor_toplevel_configure (CasildaCompositorToplevel *to
                                                    gint                       width,
                                                    gint                       height);
 
-#define FORMAT_UNSUPPORTED ((GdkMemoryFormat)-1)
-
-static inline GdkMemoryFormat
-_gdk_format_from_pixman_format (pixman_format_code_t pixman_format)
-{
-  /* Annoyingly, GDK's formats are literal while pixman's are endian-independent */
-  switch (pixman_format)
-    {
-    case PIXMAN_rgba_float:
-      return GDK_MEMORY_R32G32B32A32_FLOAT;
-
-    case PIXMAN_rgb_float:
-      return GDK_MEMORY_R32G32B32_FLOAT;
-
-#if __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
-    case PIXMAN_a8r8g8b8:
-      return GDK_MEMORY_B8G8R8A8;
-
-    case PIXMAN_x8r8g8b8:
-      return GDK_MEMORY_B8G8R8X8;
-
-    case PIXMAN_a8b8g8r8:
-      return GDK_MEMORY_R8G8B8A8;
-
-    case PIXMAN_x8b8g8r8:
-      return GDK_MEMORY_R8G8B8X8;
-
-    case PIXMAN_r8g8b8a8:
-      return GDK_MEMORY_A8B8G8R8;
-
-    case PIXMAN_r8g8b8x8:
-      return GDK_MEMORY_X8B8G8R8;
-
-    case PIXMAN_r8g8b8:
-      return GDK_MEMORY_B8G8R8;
-
-    case PIXMAN_b8g8r8:
-      return GDK_MEMORY_R8G8B8;
-#else
-    case PIXMAN_a8r8g8b8:
-      return GDK_MEMORY_A8R8G8B8;
-
-    case PIXMAN_x8r8g8b8:
-      return GDK_MEMORY_X8R8G8B8;
-
-    case PIXMAN_a8b8g8r8:
-      return GDK_MEMORY_A8B8G8R8;
-
-    case PIXMAN_x8b8g8r8:
-      return GDK_MEMORY_X8B8G8R8;
-
-    case PIXMAN_r8g8b8a8:
-      return GDK_MEMORY_R8G8B8A8;
-
-    case PIXMAN_r8g8b8x8:
-      return GDK_MEMORY_R8G8B8X8;
-
-    case PIXMAN_r8g8b8:
-      return GDK_MEMORY_R8G8B8;
-
-    case PIXMAN_b8g8r8:
-      return GDK_MEMORY_B8G8R8;
-#endif
-
-    case PIXMAN_a8:
-      return GDK_MEMORY_A8;
-
-    default:
-      return FORMAT_UNSUPPORTED;
-    }
-
-  return FORMAT_UNSUPPORTED;
-}
-
-/* Literally the same type internally, but no public conversion API.. */
-static inline cairo_region_t *
-cairo_region_from_pixman (pixman_region32_t *pixman_region)
-{
-  cairo_region_t *region = cairo_region_create ();
-  const pixman_box32_t *rects = NULL;
-  int n_rects = 0;
-
-  rects = pixman_region32_rectangles (pixman_region, &n_rects);
-  for (int i = 0; i < n_rects; i++)
-    {
-      const pixman_box32_t *r = &rects[i];
-      cairo_region_union_rectangle (region, &(cairo_rectangle_int_t){ r->x1, r->y1, r->x2 - r->x1, r->y2 - r->y1 });
-    }
-
-  return region;
-}
-
-static inline GdkTexture *
-wlr_gl_texture_as_gdk (WlrTexture *texture, GdkGLContext *gl_context, pixman_region32_t *damage, GdkTexture *prev)
-{
-  if (prev && damage && !pixman_region32_not_empty (damage))
-      return g_object_ref (prev);
-
-  g_autoptr (GdkGLTextureBuilder) builder = gdk_gl_texture_builder_new ();
-  g_autoptr (GError) error = NULL;
-  struct wlr_gles2_texture_attribs attribs = {0};
-
-  wlr_gles2_texture_get_attribs (texture, &attribs);
-
-  gdk_gl_texture_builder_set_context (builder, gl_context);
-  gdk_gl_texture_builder_set_id (builder, attribs.tex);
-  gdk_gl_texture_builder_set_width (builder, texture->width);
-  gdk_gl_texture_builder_set_height (builder, texture->height);
-
-  gdk_gl_texture_builder_set_update_texture (builder, prev);
-
-  if (damage && pixman_region32_not_empty (damage))
-    {
-      cairo_region_t *region = cairo_region_from_pixman (damage);
-      gdk_gl_texture_builder_set_update_region (builder, region);
-      cairo_region_destroy (region);
-    }
-
-  return gdk_gl_texture_builder_build (builder, NULL, NULL);
-}
-
-static inline GdkTexture *
-wlr_pixman_texture_as_gdk (WlrTexture *texture, pixman_region32_t *damage, GdkTexture *prev)
-{
-  g_autoptr (GdkMemoryTextureBuilder) builder = gdk_memory_texture_builder_new ();
-  g_autoptr (GBytes) bytes = NULL;
-  pixman_image_t *image = NULL;
-  GdkMemoryFormat format;
-
-  if (!(image = wlr_pixman_texture_get_image (texture)))
-    return NULL;
-
-  format = _gdk_format_from_pixman_format (pixman_image_get_format (image));
-
-  if (format == FORMAT_UNSUPPORTED)
-    {
-      g_warning_once ("Unsupported texture format %x", format);
-      return NULL;
-    }
-
-  gint h = pixman_image_get_height (image);
-  gint stride = pixman_image_get_stride (image);
-
-  gdk_memory_texture_builder_set_format (builder, format);
-  gdk_memory_texture_builder_set_width (builder, pixman_image_get_width (image));
-  gdk_memory_texture_builder_set_height (builder, h);
-  gdk_memory_texture_builder_set_stride (builder, stride);
-  gdk_memory_texture_builder_set_update_texture (builder, prev);
-
-  bytes = g_bytes_new_static (pixman_image_get_data (image), stride * h);
-  gdk_memory_texture_builder_set_bytes (builder, bytes);
-
-  if (damage != NULL && pixman_region32_not_empty (damage))
-    {
-      cairo_region_t *region = cairo_region_from_pixman (damage);
-      gdk_memory_texture_builder_set_update_region (builder, region);
-      cairo_region_destroy (region);
-    }
-
-  return gdk_memory_texture_builder_build (builder);
-}
-
-static GdkTexture *
-wlr_texture_as_gdk (WlrTexture *texture, GdkGLContext *gl_context, pixman_region32_t *damage, GdkTexture *prev)
-{
-  if (wlr_texture_is_gles2 (texture))
-    return wlr_gl_texture_as_gdk (texture, gl_context, damage, prev);
-
-  if (wlr_texture_is_pixman (texture))
-    return wlr_pixman_texture_as_gdk (texture, damage, prev);
-
-  return NULL;
-}
-
 static gboolean
 xdg_surface_get_data (struct wlr_xdg_surface *xdg_surface, struct wlr_surface **surface, struct wlr_box *geometry)
 {
-  if (!xdg_surface || !(*surface = xdg_surface->surface) || !xdg_surface->surface->buffer)
+  if (!xdg_surface || !(*surface = xdg_surface->surface))
     return TRUE;
 
   if (geometry)
@@ -663,10 +471,15 @@ snapshot_surfaces (struct wlr_surface *surface, int sx, int sy, void *data)
 {
   SnapshotData *sdata = data;
   CasildaCompositorPrivate *priv = sdata->priv;
-  g_autoptr (GdkTexture) texture =  NULL;
+  GdkTexture *texture = surface->data;
   gfloat scale = priv->scale;
 
-  texture = wlr_texture_as_gdk (wlr_surface_get_texture (surface), priv->gl_context, &surface->buffer_damage, surface->data);
+  if (!texture)
+    {
+      g_debug ("No texture for wlr_surface %p", surface);
+      goto frame;
+    }
+
   texture_debug_add_weak (texture);
 
   gint w = gdk_texture_get_width (texture);
@@ -712,9 +525,8 @@ snapshot_surfaces (struct wlr_surface *surface, int sx, int sy, void *data)
 
   gtk_snapshot_restore (sdata->snapshot);
 
+frame:
   wlr_surface_send_frame_done (surface, &sdata->now);
-
-  g_set_object (&surface->data, texture);
 }
 
 static void
@@ -1671,14 +1483,23 @@ cursor_handle_surface_commit (struct wl_listener *listener, void *data)
 {
   CasildaCompositorPrivate *priv = wl_container_of (listener, priv, on_cursor_surface_commit);
   struct wlr_surface *surface = data;
-  WlrTexture *texture = NULL;
+  struct wlr_buffer *buffer = surface->current.buffer;
 
-  texture = wlr_surface_get_texture (surface);
+  if (!buffer)
+    {
+      g_debug ("Cursor surface committed without buffer");
+      casilda_compositor_reset_cursor (priv);
+      return;
+    }
 
-  if (!texture)
-    return;
+  g_autoptr(GdkTexture) tex = wlr_buffer_as_gdk (buffer, NULL, NULL);
 
-  g_autoptr(GdkTexture) tex = wlr_texture_as_gdk (texture, priv->gl_context, NULL, NULL);
+  if (!tex)
+    {
+      g_warning ("Failed to import cursor texture");
+      return;
+    }
+
   texture_debug_add_weak (tex);
 
   g_set_object (&priv->cursor_gdk_texture, tex);
@@ -1773,9 +1594,6 @@ casilda_compositor_backend_init (CasildaCompositorPrivate *priv)
 
   /* Init wlroots backend */
   wlr_backend_init (&priv->backend, &priv->backend_impl);
-
-  /* Set basic capabilities, DMABUF will be set after initializing GL Context */
-  priv->backend.buffer_caps = WLR_BUFFER_CAP_DATA_PTR | WLR_BUFFER_CAP_SHM;
 }
 
 static void
@@ -1815,9 +1633,6 @@ casilda_compositor_output_init (CasildaCompositorPrivate *priv)
 
   wlr_output_layout_add_auto (output_layout, &priv->output);
   wlr_xdg_output_manager_v1_create (priv->wl_display, output_layout);
-
-  /* Init output rendering */
-  wlr_output_init_render (&priv->output, priv->allocator, priv->renderer);
 
   /* Make output global */
   wlr_output_create_global (&priv->output, priv->wl_display);
@@ -2045,8 +1860,6 @@ casilda_compositor_finalize (GObject *object)
 
   wlr_keyboard_finish (&priv->keyboard);
   wlr_pointer_finish (&priv->pointer);
-  wlr_allocator_destroy (priv->allocator);
-  wlr_renderer_destroy (priv->renderer);
   wlr_backend_destroy (&priv->backend);
   wl_display_destroy (priv->wl_display);
 
@@ -2345,9 +2158,28 @@ xdg_toplevel_unmap (struct wl_listener *listener, G_GNUC_UNUSED void *data)
 }
 
 static void
+surface_commit (struct wlr_surface *surface)
+{
+  struct wlr_buffer *buffer = surface->current.buffer;
+  GdkTexture **stored_texture = (GdkTexture **)&surface->data, *new_texture;
+
+  if (!surface->mapped)
+    g_clear_object (stored_texture);
+
+  if (!buffer)
+    return;
+
+  new_texture = wlr_buffer_as_gdk (buffer, &surface->current.buffer_damage, *stored_texture);
+  g_clear_object (stored_texture);
+  *stored_texture = new_texture;
+}
+
+static void
 xdg_toplevel_commit (struct wl_listener *listener, G_GNUC_UNUSED void *data)
 {
   CasildaCompositorToplevel *toplevel = wl_container_of (listener, toplevel, commit);
+
+  surface_commit (toplevel->xdg_toplevel->base->surface);
 
   if (toplevel->xdg_toplevel->base->initial_commit)
     wlr_xdg_toplevel_set_size (toplevel->xdg_toplevel, 0, 0);
@@ -2372,6 +2204,8 @@ static void
 xdg_subsurface_commit (struct wl_listener *listener, G_GNUC_UNUSED void *data)
 {
   CasildaCompositorSubsurface *subsurface = wl_container_of (listener, subsurface, commit);
+
+  surface_commit (subsurface->wlr_subsurface->surface);
   casilda_compositor_queue_draw (subsurface->priv);
 }
 
@@ -2634,6 +2468,8 @@ xdg_popup_commit (struct wl_listener *listener, G_GNUC_UNUSED void *data)
   CasildaCompositorPopup *popup = wl_container_of (listener, popup, commit);
   CasildaCompositorPrivate *priv = popup->priv;
 
+  surface_commit (popup->xdg_popup->base->surface);
+
   if (popup->xdg_popup->base->initial_commit)
     {
       CasildaCompositorToplevel *toplevel = popup->toplevel;
@@ -2763,134 +2599,17 @@ server_request_set_shape (struct wl_listener *listener, void *data)
   gtk_widget_set_cursor_from_name (priv->self, wlr_cursor_shape_v1_name(event->shape));
 }
 
-
-#if ENABLE_GL_DEBUG
-static void GLAPIENTRY
-on_gl_message_callback (G_GNUC_UNUSED GLenum source,
-                        GLenum type,
-                        G_GNUC_UNUSED GLuint id,
-                        GLenum severity,
-                        G_GNUC_UNUSED GLsizei length,
-                        const GLchar* message,
-                        G_GNUC_UNUSED const void* userParam)
-{
-  if (type == GL_DEBUG_TYPE_ERROR)
-    g_warning ("GL: type = 0x%x, severity = 0x%x, message = %s\n", type, severity, message);
-  else
-    g_message ("GL: type = 0x%x, severity = 0x%x, message = %s\n", type, severity, message);
-}
-#endif
-
-static struct wlr_renderer *
-create_gles_renderer (CasildaCompositorPrivate *priv)
-{
-  g_autoptr (GError) error = NULL;
-  EGLDisplay *egl_display = NULL;
-  GdkDisplay *g_display = gdk_display_get_default ();
-
-#ifdef GDK_WINDOWING_WAYLAND
-  if (GDK_IS_WAYLAND_DISPLAY (g_display))
-    {
-      egl_display = gdk_wayland_display_get_egl_display (g_display);
-
-      if (egl_display == NULL)
-        {
-          g_warning ("failed to get Wayland EGL display");
-          return NULL;
-        }
-    }
-#endif
-
-#if defined (GDK_WINDOWING_X11) && defined (HAVE_X11_XCB)
-  if (GDK_IS_X11_DISPLAY (g_display))
-    {
-G_GNUC_BEGIN_IGNORE_DEPRECATIONS
-      egl_display = eglGetDisplay ((EGLNativeDisplayType) gdk_x11_display_get_xdisplay (g_display));
-G_GNUC_END_IGNORE_DEPRECATIONS
-      if (egl_display == NULL)
-        {
-          g_warning ("failed to get X11 EGL display");
-          return NULL;
-        }
-    }
-#endif
-
-  if (egl_display == NULL)
-    return NULL;
-
-  priv->gl_context = gdk_display_create_gl_context (g_display, &error);
-  if (error != NULL)
-    {
-      g_warning ("Failed to create GL context: %s", error->message);
-      return NULL;
-    }
-  g_object_ref_sink(priv->gl_context);
-
-  /* Add DMABUF capability */
-  priv->backend.buffer_caps |= WLR_BUFFER_CAP_DMABUF;
-
-  gdk_gl_context_set_allowed_apis (priv->gl_context, GDK_GL_API_GLES);
-  if (!gdk_gl_context_realize (priv->gl_context, &error))
-    {
-      g_warning ("Failed to realize GL context");
-      if (error != NULL)
-        g_warning ("GL context error: %s", error->message);
-      return NULL;
-    }
-
-  gdk_gl_context_make_current (priv->gl_context);
-  EGLContext *egl_context = eglGetCurrentContext ();
-  if (egl_context == NULL)
-    {
-      g_warning ("Failed to get current EGL context");
-      return NULL;
-    }
-
-  struct wlr_egl *egl = wlr_egl_create_with_context (egl_display, egl_context);
-  if (egl == NULL)
-    {
-      g_warning ("Failed to create wlr_egl object");
-      return NULL;
-    }
-
-#if ENABLE_GL_DEBUG
-  glEnable (GL_DEBUG_OUTPUT);
-  glDebugMessageCallback (on_gl_message_callback, 0);
-#endif
-
-  return wlr_gles2_renderer_create (egl);
-}
-
 static void
 casilda_compositor_wlr_init (CasildaCompositorPrivate *priv)
 {
   priv->wl_display = wl_display_create ();
 
   if (g_getenv ("CASILDA_FORCE_SOFTWARE") == NULL)
-    priv->renderer = create_gles_renderer (priv);
+    configure_dmabuf (priv->wl_display);
 
-  if (priv->renderer == NULL)
-    {
-      g_warning ("failed to create GLES renderer, using pixman");
-      priv->renderer = wlr_pixman_renderer_create ();
-    }
+  configure_shm (priv->wl_display);
 
-  if (priv->renderer == NULL)
-    {
-      g_error ("failed to create pixman renderer");
-      return;
-    }
-
-  wlr_renderer_init_wl_display (priv->renderer, priv->wl_display);
-
-  priv->allocator = wlr_allocator_autocreate (&priv->backend, priv->renderer);
-  if (priv->allocator == NULL)
-    {
-      g_warning ("failed to create wlr_allocator");
-      return;
-    }
-
-  wlr_compositor_create (priv->wl_display, 6, priv->renderer);
+  wlr_compositor_create (priv->wl_display, 6, NULL);
   wlr_subcompositor_create (priv->wl_display);
   wlr_data_device_manager_create (priv->wl_display);
 
