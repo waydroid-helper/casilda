@@ -2,7 +2,7 @@
 #include "casilda-compositor.h"
 
 /* Do not listen on any socket by default */
-gchar *socket = NULL;
+static gchar *socket = NULL;
 
 
 static void

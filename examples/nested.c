@@ -2,8 +2,8 @@
 #include "casilda-compositor.h"
 
 /* Do not listen on any socket by default */
-gchar *socket = NULL;
-gchar *dirname;
+static gchar *socket = NULL;
+static gchar *dirname;
 
 
 static void
