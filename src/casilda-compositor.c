@@ -699,6 +699,11 @@ snapshot_surfaces (struct wlr_surface *surface, int sx, int sy, void *data)
       w = surface->current.viewport.dst_width;
       h = surface->current.viewport.dst_height;
     }
+  else if (surface->current.scale > 1)
+    {
+      w /= surface->current.scale;
+      h /= surface->current.scale;
+    }
 
   gdk_paintable_snapshot (GDK_PAINTABLE (texture), sdata->snapshot, w, h);
 

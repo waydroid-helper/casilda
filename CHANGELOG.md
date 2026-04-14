@@ -7,6 +7,14 @@ packaging changes like new dependencies or build system changes.
 Casilda used even/odd minor numbers to differentiate between stable and
 development releases.
 
+## Unreleased
+
+ - Add support for non fractional scale
+
+### Issues
+
+ - #16 Firefox GTK backdrop/shadow not scaled correctly
+
 ## 1.2.3
 
 2026-04-08 - 1.2.3 Second bugfix release
