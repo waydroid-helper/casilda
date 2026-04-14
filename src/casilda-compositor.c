@@ -520,11 +520,11 @@ wlr_gl_texture_as_gdk (WlrTexture *texture, GdkGLContext *gl_context, pixman_reg
   if (prev && damage && !pixman_region32_not_empty (damage))
       return g_object_ref (prev);
 
-  g_autoptr(GdkGLTextureBuilder) builder = gdk_gl_texture_builder_new();
-  g_autoptr(GError) error = NULL;
+  g_autoptr (GdkGLTextureBuilder) builder = gdk_gl_texture_builder_new ();
+  g_autoptr (GError) error = NULL;
   struct wlr_gles2_texture_attribs attribs = {0};
 
-  wlr_gles2_texture_get_attribs(texture, &attribs);
+  wlr_gles2_texture_get_attribs (texture, &attribs);
 
   gdk_gl_texture_builder_set_context (builder, gl_context);
   gdk_gl_texture_builder_set_id (builder, attribs.tex);
@@ -546,8 +546,8 @@ wlr_gl_texture_as_gdk (WlrTexture *texture, GdkGLContext *gl_context, pixman_reg
 static inline GdkTexture *
 wlr_pixman_texture_as_gdk (WlrTexture *texture, pixman_region32_t *damage, GdkTexture *prev)
 {
-  g_autoptr(GdkMemoryTextureBuilder) builder = gdk_memory_texture_builder_new();
-  g_autoptr(GBytes) bytes = NULL;
+  g_autoptr (GdkMemoryTextureBuilder) builder = gdk_memory_texture_builder_new ();
+  g_autoptr (GBytes) bytes = NULL;
   pixman_image_t *image = NULL;
   GdkMemoryFormat format;
 
@@ -638,7 +638,7 @@ static void texture_weak_ref_callback (G_GNUC_UNUSED gpointer data, GObject* obj
 
 static void texture_debug_add_weak (gpointer object)
 {
-  g_object_weak_ref (G_OBJECT(object), texture_weak_ref_callback, NULL);
+  g_object_weak_ref (G_OBJECT (object), texture_weak_ref_callback, NULL);
   texture_count++;
 
   g_message ("%s object=%p texture_count=%d", __func__, object, texture_count);
@@ -663,7 +663,7 @@ snapshot_surfaces (struct wlr_surface *surface, int sx, int sy, void *data)
 {
   SnapshotData *sdata = data;
   CasildaCompositorPrivate *priv = sdata->priv;
-  g_autoptr(GdkTexture) texture =  NULL;
+  g_autoptr (GdkTexture) texture =  NULL;
   gfloat scale = priv->scale;
 
   texture = wlr_texture_as_gdk (wlr_surface_get_texture (surface), priv->gl_context, &surface->buffer_damage, surface->data);
@@ -890,7 +890,7 @@ casilda_compositor_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
   clock_gettime (CLOCK_MONOTONIC, &data.now);
 
   /* Get scrollable offset */
-  casilda_compositor_get_scroll_offset(priv, &data.scroll_offset_x, &data.scroll_offset_y);
+  casilda_compositor_get_scroll_offset (priv, &data.scroll_offset_x, &data.scroll_offset_y);
 
   /* Iterate all toplevels */
   for (GList *l = g_list_last (priv->toplevels); l; l = g_list_previous (l))
@@ -971,7 +971,7 @@ casilda_compositor_size_allocate (GtkWidget *widget, int w, int h, G_GNUC_UNUSED
   /* Update scale and compositor origin in root surface */
   casilda_compositor_update_native_data (priv);
 
-  if (casilda_compositor_is_scrollable(priv))
+  if (casilda_compositor_is_scrollable (priv))
     {
       /* Update scrollable values */
       compositor_update_scrollable_adjustment (priv);
@@ -1039,7 +1039,7 @@ get_toplevel_from_popup_at_pointer (CasildaCompositorToplevel *toplevel,
   gint popup_x = parent_x + popup->xdg_popup->current.geometry.x;
   gint popup_y = parent_y + popup->xdg_popup->current.geometry.y;
 
-  for (GList *pl = g_list_last(popup->popups); pl; pl = g_list_previous (pl))
+  for (GList *pl = g_list_last (popup->popups); pl; pl = g_list_previous (pl))
     {
       CasildaCompositorToplevel *t;
       if ((t = get_toplevel_from_popup_at_pointer (toplevel, pl->data, popup_x, popup_y, surface, sx, sy)))
@@ -2247,8 +2247,8 @@ xdg_toplevel_map (struct wl_listener *listener, G_GNUC_UNUSED void *data)
           struct wlr_box parent_box = parent->xdg_toplevel->base->geometry;
 
           /* Start in the middle of the parent window and cap to 0,0 */
-          toplevel->x = MAX(offset_x, parent->x + (parent_box.width - box.width) / 2);
-          toplevel->y = MAX(offset_y, parent->y + (parent_box.height - box.height) / 2);
+          toplevel->x = MAX (offset_x, parent->x + (parent_box.width - box.width) / 2);
+          toplevel->y = MAX (offset_y, parent->y + (parent_box.height - box.height) / 2);
 
           parent->toplevels = g_list_prepend (parent->toplevels, toplevel);
         }
@@ -2256,8 +2256,8 @@ xdg_toplevel_map (struct wl_listener *listener, G_GNUC_UNUSED void *data)
   else
     {
       /* Start in the middle of the compositor viewport */
-      toplevel->x = offset_x + MAX(0, (gtk_widget_get_width (toplevel->priv->self) - box.width) / 2);
-      toplevel->y = offset_y + MAX(0, (gtk_widget_get_height (toplevel->priv->self) - box.height) / 2);
+      toplevel->x = offset_x + MAX (0, (gtk_widget_get_width (toplevel->priv->self) - box.width) / 2);
+      toplevel->y = offset_y + MAX (0, (gtk_widget_get_height (toplevel->priv->self) - box.height) / 2);
 
       toplevel->priv->toplevels = g_list_prepend (toplevel->priv->toplevels, toplevel);
     }
@@ -2411,7 +2411,7 @@ xdg_subsurface_new_subsurface (struct wl_listener *listener, void *data)
   subsurface->destroy.notify = xdg_subsurface_destroy;
   wl_signal_add (&wlr_subsurface->events.destroy, &subsurface->destroy);
 
-  wlr_fractional_scale_v1_notify_scale(wlr_subsurface->surface, subsurface->priv->scale);
+  wlr_fractional_scale_v1_notify_scale (wlr_subsurface->surface, subsurface->priv->scale);
 }
 
 
@@ -2610,7 +2610,7 @@ server_new_xdg_toplevel (struct wl_listener *listener, void *data)
   toplevel->set_app_id.notify = xdg_toplevel_set_app_id;
   wl_signal_add (&xdg_toplevel->events.set_app_id, &toplevel->set_app_id);
 
-  wlr_fractional_scale_v1_notify_scale(xdg_toplevel->base->surface, priv->scale);
+  wlr_fractional_scale_v1_notify_scale (xdg_toplevel->base->surface, priv->scale);
 }
 
 static void
@@ -2693,7 +2693,7 @@ server_new_xdg_popup (G_GNUC_UNUSED struct wl_listener *listener, void *data)
 
   compositor_subsurfaces_init (&popup->subsurfaces, xdg_popup->base->surface);
 
-  wlr_fractional_scale_v1_notify_scale(xdg_popup->base->surface, priv->scale);
+  wlr_fractional_scale_v1_notify_scale (xdg_popup->base->surface, priv->scale);
 
   casilda_compositor_queue_draw (popup->priv);
 }
@@ -2752,7 +2752,7 @@ on_gl_message_callback (G_GNUC_UNUSED GLenum source,
 static struct wlr_renderer *
 create_gles_renderer (CasildaCompositorPrivate *priv)
 {
-  g_autoptr(GError) error = NULL;
+  g_autoptr (GError) error = NULL;
   EGLDisplay *egl_display = NULL;
   GdkDisplay *g_display = gdk_display_get_default ();
 
@@ -2769,7 +2769,7 @@ create_gles_renderer (CasildaCompositorPrivate *priv)
     }
 #endif
 
-#if defined(GDK_WINDOWING_X11) && defined(HAVE_X11_XCB)
+#if defined (GDK_WINDOWING_X11) && defined (HAVE_X11_XCB)
   if (GDK_IS_X11_DISPLAY (g_display))
     {
 G_GNUC_BEGIN_IGNORE_DEPRECATIONS
@@ -2807,7 +2807,7 @@ G_GNUC_END_IGNORE_DEPRECATIONS
     }
 
   gdk_gl_context_make_current (priv->gl_context);
-  EGLContext *egl_context = eglGetCurrentContext();
+  EGLContext *egl_context = eglGetCurrentContext ();
   if (egl_context == NULL)
     {
       g_warning ("Failed to get current EGL context");
@@ -2822,8 +2822,8 @@ G_GNUC_END_IGNORE_DEPRECATIONS
     }
 
 #if ENABLE_GL_DEBUG
-  glEnable(GL_DEBUG_OUTPUT);
-  glDebugMessageCallback(on_gl_message_callback, 0);
+  glEnable (GL_DEBUG_OUTPUT);
+  glDebugMessageCallback (on_gl_message_callback, 0);
 #endif
 
   return wlr_gles2_renderer_create (egl);
@@ -2834,8 +2834,8 @@ casilda_compositor_wlr_init (CasildaCompositorPrivate *priv)
 {
   priv->wl_display = wl_display_create ();
 
-  if (g_getenv("CASILDA_FORCE_SOFTWARE") == NULL)
-    priv->renderer = create_gles_renderer(priv);
+  if (g_getenv ("CASILDA_FORCE_SOFTWARE") == NULL)
+    priv->renderer = create_gles_renderer (priv);
 
   if (priv->renderer == NULL)
     {
@@ -2989,9 +2989,9 @@ casilda_compositor_spawn_async (CasildaCompositor *compositor,
   g_return_val_if_fail (CASILDA_IS_COMPOSITOR (compositor), FALSE);
 
   CasildaCompositorPrivate *priv = GET_PRIVATE (compositor);
-  g_autoptr(GStrvBuilder) builder = g_strv_builder_new ();
+  g_autoptr (GStrvBuilder) builder = g_strv_builder_new ();
   g_autofree gchar *wayland_socket = NULL;
-  g_auto(GStrv) environ = NULL;
+  g_auto (GStrv) environ = NULL;
   GStrv source_env = NULL;
   gboolean retval;
   gint fd = -1;
@@ -3020,17 +3020,17 @@ casilda_compositor_spawn_async (CasildaCompositor *compositor,
   g_strv_builder_add (builder, "GDK_BACKEND=wayland");
 
   if (priv->socket)
-    wayland_socket = g_strdup_printf("WAYLAND_DISPLAY=%s", priv->socket);
+    wayland_socket = g_strdup_printf ("WAYLAND_DISPLAY=%s", priv->socket);
   else
     {
       fd = casilda_compositor_get_client_socket_fd (compositor);
-      wayland_socket = g_strdup_printf("WAYLAND_SOCKET=%d", fd);
+      wayland_socket = g_strdup_printf ("WAYLAND_SOCKET=%d", fd);
     }
 
   /* Add wayland socket env var */
   g_strv_builder_add (builder, wayland_socket);
 
-  g_auto(GStrv) env = g_strv_builder_end (builder);
+  g_auto (GStrv) env = g_strv_builder_end (builder);
 
   retval = g_spawn_async_with_pipes_and_fds (working_directory,
                                              (const gchar* const* ) argv,
