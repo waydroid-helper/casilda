@@ -820,9 +820,16 @@ casilda_compositor_set_output_resolution (CasildaCompositorPrivate *priv, gint o
 }
 
 static void
+surface_notify_scale (struct wlr_surface *surface, gfloat scale)
+{
+  wlr_fractional_scale_v1_notify_scale (surface, scale);
+  wlr_surface_set_preferred_buffer_scale (surface, ceil (scale));
+}
+
+static void
 casilda_compositor_toplevel_notify_scale (CasildaCompositorPrivate *priv, CasildaCompositorToplevel *toplevel)
 {
-  wlr_fractional_scale_v1_notify_scale (toplevel->xdg_toplevel->base->surface, priv->scale);
+  surface_notify_scale (toplevel->xdg_toplevel->base->surface, priv->scale);
 
   for (GList *l = toplevel->toplevels; l; l = g_list_next (l))
     casilda_compositor_toplevel_notify_scale (priv, l->data);
@@ -830,7 +837,7 @@ casilda_compositor_toplevel_notify_scale (CasildaCompositorPrivate *priv, Casild
   for (GList *l = toplevel->popups; l; l = g_list_next (l))
     {
       CasildaCompositorPopup *popup = l->data;
-      wlr_fractional_scale_v1_notify_scale (popup->xdg_popup->base->surface, priv->scale);
+      surface_notify_scale (popup->xdg_popup->base->surface, priv->scale);
     }
 }
 
@@ -2416,7 +2423,7 @@ xdg_subsurface_new_subsurface (struct wl_listener *listener, void *data)
   subsurface->destroy.notify = xdg_subsurface_destroy;
   wl_signal_add (&wlr_subsurface->events.destroy, &subsurface->destroy);
 
-  wlr_fractional_scale_v1_notify_scale (wlr_subsurface->surface, subsurface->priv->scale);
+  surface_notify_scale (wlr_subsurface->surface, subsurface->priv->scale);
 }
 
 
@@ -2615,7 +2622,7 @@ server_new_xdg_toplevel (struct wl_listener *listener, void *data)
   toplevel->set_app_id.notify = xdg_toplevel_set_app_id;
   wl_signal_add (&xdg_toplevel->events.set_app_id, &toplevel->set_app_id);
 
-  wlr_fractional_scale_v1_notify_scale (xdg_toplevel->base->surface, priv->scale);
+  surface_notify_scale (xdg_toplevel->base->surface, priv->scale);
 }
 
 static void
@@ -2698,7 +2705,7 @@ server_new_xdg_popup (G_GNUC_UNUSED struct wl_listener *listener, void *data)
 
   compositor_subsurfaces_init (&popup->subsurfaces, xdg_popup->base->surface);
 
-  wlr_fractional_scale_v1_notify_scale (xdg_popup->base->surface, priv->scale);
+  surface_notify_scale (xdg_popup->base->surface, priv->scale);
 
   casilda_compositor_queue_draw (popup->priv);
 }
