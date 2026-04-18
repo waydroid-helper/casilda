@@ -500,13 +500,6 @@ snapshot_surfaces (struct wlr_surface *surface, int sx, int sy, void *data)
 
   gtk_snapshot_translate (sdata->snapshot, &GRAPHENE_POINT_INIT (x, y));
 
-  if (surface->current.viewport.has_src)
-    {
-      struct wlr_fbox *src = &surface->current.viewport.src;
-      /* FIXME: this was never tested since Gtk clients do no seems to use it */
-      gtk_snapshot_push_clip (sdata->snapshot, &GRAPHENE_RECT_INIT (src->x, src->y, src->width, src->height));
-    }
-
   if (surface->current.viewport.has_dst)
     {
       w = surface->current.viewport.dst_width;
@@ -516,6 +509,40 @@ snapshot_surfaces (struct wlr_surface *surface, int sx, int sy, void *data)
     {
       w /= surface->current.scale;
       h /= surface->current.scale;
+    }
+
+  switch (surface->current.transform)
+    {
+    case WL_OUTPUT_TRANSFORM_90:
+    case WL_OUTPUT_TRANSFORM_FLIPPED_90:
+      gtk_snapshot_translate (sdata->snapshot, &GRAPHENE_POINT_INIT (h, 0));
+      gtk_snapshot_rotate (sdata->snapshot, 90);
+      break;
+    case WL_OUTPUT_TRANSFORM_180:
+    case WL_OUTPUT_TRANSFORM_FLIPPED_180:
+      gtk_snapshot_translate (sdata->snapshot, &GRAPHENE_POINT_INIT (w, h));
+      gtk_snapshot_rotate (sdata->snapshot, 180);
+      break;
+    case WL_OUTPUT_TRANSFORM_270:
+    case WL_OUTPUT_TRANSFORM_FLIPPED_270:
+      gtk_snapshot_translate (sdata->snapshot, &GRAPHENE_POINT_INIT (0, w));
+      gtk_snapshot_rotate (sdata->snapshot, 270);
+      break;
+    default:
+      break;
+    }
+
+  if (surface->current.transform >= WL_OUTPUT_TRANSFORM_FLIPPED)
+    {
+      gtk_snapshot_scale (sdata->snapshot, -1.0, 1.0);
+      gtk_snapshot_translate (sdata->snapshot, &GRAPHENE_POINT_INIT (-w, 0));
+    }
+
+  if (surface->current.viewport.has_src)
+    {
+      struct wlr_fbox *src = &surface->current.viewport.src;
+      /* FIXME: this was never tested since Gtk clients do no seems to use it */
+      gtk_snapshot_push_clip (sdata->snapshot, &GRAPHENE_RECT_INIT (src->x, src->y, src->width, src->height));
     }
 
   gdk_paintable_snapshot (GDK_PAINTABLE (texture), sdata->snapshot, w, h);
