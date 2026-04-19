@@ -7,13 +7,21 @@ packaging changes like new dependencies or build system changes.
 Casilda used even/odd minor numbers to differentiate between stable and
 development releases.
 
-## Unreleased
+## 1.2.4
+
+2026-04-19 - 1.2.4 Third bugfix release
 
  - Add support for non fractional scale
+ - Add support for popups reposition
 
 ### Issues
 
+ - #19 Add support for popups reposition
  - #16 Firefox GTK backdrop/shadow not scaled correctly
+
+### Packaging
+
+ - Casilda now depends on Gtk 4.22.2 (needed for a leak fix on some vulkan drivers)
 
 ## 1.2.3
 
