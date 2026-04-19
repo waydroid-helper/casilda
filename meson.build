@@ -14,7 +14,7 @@ gnome = import('gnome')
 version_split = meson.project_version().split('.')
 
 epoxy_dep = dependency('epoxy', version: '>=1.5')
-gtk4_dep = dependency('gtk4', version: '>= 4.14')
+gtk4_dep = dependency('gtk4', version: '>= 4.22.2')
 pixman_dep = dependency('pixman-1', version: '>=0.42.0')
 wayland_server_dep = dependency('wayland-server', version: '>=1.22')
 wlroots_dep = dependency('wlroots-0.20', version: '>= 0.20')
