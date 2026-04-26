@@ -289,6 +289,9 @@ typedef struct
   GdkTexture        *cursor_gdk_texture;
   GdkCursor         *cursor_gdk_cursor;
 
+  /* Event controller state */
+  gboolean          scroll_begun;
+
   /* GObject properties */
   gchar       *socket;
 
@@ -1290,40 +1293,89 @@ on_motion_controller_motion (G_GNUC_UNUSED GtkEventControllerMotion *self,
 }
 
 static gboolean
+on_scroll_controller_scroll_begin (G_GNUC_UNUSED GtkEventControllerScroll *self,
+                                   CasildaCompositorPrivate               *priv)
+{
+  /* This is used to tell touchpads apart from trackpoints, as touchpads
+   * have discrete "fingers appeared / fingers left" phases and trackpoints don't */
+  priv->scroll_begun = true;
+
+  return TRUE;
+}
+
+static gboolean
 on_scroll_controller_scroll (GtkEventControllerScroll *self,
                              gdouble                   dx,
                              gdouble                   dy,
                              CasildaCompositorPrivate *priv)
 {
   uint32_t time_msec = gtk_event_controller_get_current_event_time (GTK_EVENT_CONTROLLER (self));
-  gint idx, idy;
+  GdkScrollUnit unit = gtk_event_controller_scroll_get_unit (self);
+  enum wl_pointer_axis_source source = priv->scroll_begun ? WL_POINTER_AXIS_SOURCE_FINGER : WL_POINTER_AXIS_SOURCE_CONTINUOUS;
+  int32_t ddx = 0, ddy = 0;
 
-  idx = dx * WLR_POINTER_AXIS_DISCRETE_STEP;
-  idy = dy * WLR_POINTER_AXIS_DISCRETE_STEP;
-
-  if (idx != 0)
-    {
-      wlr_seat_pointer_notify_axis (priv->seat,
-                                    time_msec,
-                                    WL_POINTER_AXIS_HORIZONTAL_SCROLL,
-                                    idx,
-                                    idx,
-                                    WL_POINTER_AXIS_SOURCE_WHEEL,
-                                    WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
+  if (unit == GDK_SCROLL_UNIT_WHEEL)
+    { /* Any wheel, hi-res or low-res (values are doubles, divided by 120 in the hi-res case) */
+      ddx = dx * WLR_POINTER_AXIS_DISCRETE_STEP;
+      ddy = dy * WLR_POINTER_AXIS_DISCRETE_STEP;
+      source = WL_POINTER_AXIS_SOURCE_WHEEL;
     }
+  /* Leave discrete values at 0 otherwise, wlroots interprets non-zero as specifically discrete events */
 
-  if (idy != 0)
-    {
-      wlr_seat_pointer_notify_axis (priv->seat,
-                                    time_msec,
-                                    WL_POINTER_AXIS_VERTICAL_SCROLL,
-                                    idy,
-                                    idy,
-                                    WL_POINTER_AXIS_SOURCE_WHEEL,
-                                    WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
-    }
+  if (dx != 0.0)
+    wlr_seat_pointer_notify_axis (priv->seat,
+                                  time_msec,
+                                  WL_POINTER_AXIS_HORIZONTAL_SCROLL,
+                                  dx,
+                                  ddx,
+                                  source,
+                                  WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
+
+  if (dy != 0.0)
+    wlr_seat_pointer_notify_axis (priv->seat,
+                                  time_msec,
+                                  WL_POINTER_AXIS_VERTICAL_SCROLL,
+                                  dy,
+                                  ddy,
+                                  source,
+                                  WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
 
   wlr_seat_pointer_notify_frame (priv->seat);
+
+  return TRUE;
+}
+
+static gboolean
+on_scroll_controller_scroll_end (GtkEventControllerScroll *self,
+                                 CasildaCompositorPrivate *priv)
+{
+  uint32_t time_msec = gtk_event_controller_get_current_event_time (GTK_EVENT_CONTROLLER (self));
+  GdkScrollUnit unit = gtk_event_controller_scroll_get_unit (self);
+  enum wl_pointer_axis_source source = priv->scroll_begun ? WL_POINTER_AXIS_SOURCE_FINGER : WL_POINTER_AXIS_SOURCE_CONTINUOUS;
+
+  if (unit == GDK_SCROLL_UNIT_WHEEL)
+    source = WL_POINTER_AXIS_SOURCE_WHEEL;
+
+  /* XXX: should be harmless to always stop both axes */
+
+  wlr_seat_pointer_notify_axis (priv->seat,
+                                time_msec,
+                                WL_POINTER_AXIS_HORIZONTAL_SCROLL,
+                                0,
+                                0,
+                                source,
+                                WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
+
+  wlr_seat_pointer_notify_axis (priv->seat,
+                                time_msec,
+                                WL_POINTER_AXIS_VERTICAL_SCROLL,
+                                0,
+                                0,
+                                source,
+                                WL_POINTER_AXIS_RELATIVE_DIRECTION_IDENTICAL);
+
+  wlr_seat_pointer_notify_frame (priv->seat);
+  priv->scroll_begun = false;
 
   return TRUE;
 }
@@ -1677,8 +1729,7 @@ casilda_pointer_mode_init (CasildaCompositorPrivate *priv)
                  &priv->on_request_cursor);
 
   priv->motion_controller = gtk_event_controller_motion_new ();
-  priv->scroll_controller = gtk_event_controller_scroll_new (GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES |
-                                                             GTK_EVENT_CONTROLLER_SCROLL_DISCRETE);
+  priv->scroll_controller = gtk_event_controller_scroll_new (GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
   priv->click_gesture = gtk_gesture_click_new ();
   gtk_gesture_single_set_button (GTK_GESTURE_SINGLE (priv->click_gesture), 0);
 
@@ -1692,8 +1743,14 @@ casilda_pointer_mode_init (CasildaCompositorPrivate *priv)
                     G_CALLBACK (on_motion_controller_motion),
                     priv);
 
+  g_signal_connect (priv->scroll_controller, "scroll-begin",
+                    G_CALLBACK (on_scroll_controller_scroll_begin),
+                    priv);
   g_signal_connect (priv->scroll_controller, "scroll",
                     G_CALLBACK (on_scroll_controller_scroll),
+                    priv);
+  g_signal_connect (priv->scroll_controller, "scroll-end",
+                    G_CALLBACK (on_scroll_controller_scroll_end),
                     priv);
 
   g_signal_connect (priv->click_gesture, "pressed",
