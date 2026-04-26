@@ -178,6 +178,7 @@
 #include <wlr/types/wlr_output_layer.h>
 #include <wlr/types/wlr_xdg_output_v1.h>
 #include <wlr/types/wlr_pointer.h>
+#include <wlr/types/wlr_pointer_gestures_v1.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_xcursor_manager.h>
@@ -224,6 +225,7 @@ typedef struct
   /* Event controllers */
   GtkEventController *motion_controller;
   GtkEventController *scroll_controller;
+  GtkEventController *touchpad_gesture_controller;
   GtkEventController *key_controller;
   GtkGesture         *click_gesture;
 
@@ -246,6 +248,9 @@ typedef struct
   struct wlr_backend  backend;
   struct wlr_output   output;
   struct wl_listener  output_bind;
+
+  /* Extra input */
+  struct wlr_pointer_gestures_v1 *pointer_gestures;
 
   /* wlr interfaces */
   struct wlr_backend_impl backend_impl;
@@ -1496,6 +1501,142 @@ on_click_gesture_released (GtkGestureClick          *self,
 }
 
 static void
+on_touchpad_swipe_event (GdkEvent                   *event,
+                         uint32_t                    time_msec,
+                         GdkTouchpadGesturePhase     phase,
+                         CasildaCompositorPrivate   *priv)
+{
+  gdouble dx, dy;
+  gboolean cancel = false;
+
+  switch (phase)
+    {
+    case GDK_TOUCHPAD_GESTURE_PHASE_BEGIN:
+      wlr_pointer_gestures_v1_send_swipe_begin (priv->pointer_gestures,
+                                                priv->seat,
+                                                time_msec,
+                                                gdk_touchpad_event_get_n_fingers (event));
+      break;
+    case GDK_TOUCHPAD_GESTURE_PHASE_UPDATE:
+      gdk_touchpad_event_get_deltas (event, &dx, &dy);
+      wlr_pointer_gestures_v1_send_swipe_update(priv->pointer_gestures,
+                                                priv->seat,
+                                                time_msec,
+                                                dx,
+                                                dy);
+      break;
+    case GDK_TOUCHPAD_GESTURE_PHASE_CANCEL:
+      cancel = true;
+      /* will be followed by an END event */
+      G_GNUC_FALLTHROUGH;
+    case GDK_TOUCHPAD_GESTURE_PHASE_END:
+      wlr_pointer_gestures_v1_send_swipe_end (priv->pointer_gestures,
+                                              priv->seat,
+                                              time_msec,
+                                              cancel);
+      break;
+    default:
+      break;
+    }
+}
+
+static void
+on_touchpad_pinch_event (GdkEvent                   *event,
+                         uint32_t                    time_msec,
+                         GdkTouchpadGesturePhase     phase,
+                         CasildaCompositorPrivate   *priv)
+{
+  gdouble dx, dy;
+  gboolean cancel = false;
+
+  switch (phase)
+    {
+    case GDK_TOUCHPAD_GESTURE_PHASE_BEGIN:
+      wlr_pointer_gestures_v1_send_pinch_begin (priv->pointer_gestures,
+                                                priv->seat,
+                                                time_msec,
+                                                gdk_touchpad_event_get_n_fingers (event));
+      break;
+    case GDK_TOUCHPAD_GESTURE_PHASE_UPDATE:
+      gdk_touchpad_event_get_deltas (event, &dx, &dy);
+      wlr_pointer_gestures_v1_send_pinch_update(priv->pointer_gestures,
+                                                priv->seat,
+                                                time_msec,
+                                                dx,
+                                                dy,
+                                                gdk_touchpad_event_get_pinch_scale (event),
+                                                gdk_touchpad_event_get_pinch_angle_delta (event) * (180.0 / G_PI));
+      break;
+    case GDK_TOUCHPAD_GESTURE_PHASE_CANCEL:
+      cancel = true;
+      G_GNUC_FALLTHROUGH;
+    case GDK_TOUCHPAD_GESTURE_PHASE_END:
+      wlr_pointer_gestures_v1_send_pinch_end (priv->pointer_gestures,
+                                              priv->seat,
+                                              time_msec,
+                                              cancel);
+      break;
+    default:
+      break;
+    }
+}
+
+static void
+on_touchpad_hold_event (GdkEvent                   *event,
+                        uint32_t                    time_msec,
+                        GdkTouchpadGesturePhase     phase,
+                        CasildaCompositorPrivate   *priv)
+{
+  gboolean cancel = false;
+
+  switch (phase)
+    {
+    case GDK_TOUCHPAD_GESTURE_PHASE_BEGIN:
+      wlr_pointer_gestures_v1_send_hold_begin (priv->pointer_gestures,
+                                               priv->seat,
+                                               time_msec,
+                                               gdk_touchpad_event_get_n_fingers (event));
+      break;
+    case GDK_TOUCHPAD_GESTURE_PHASE_CANCEL:
+      cancel = true;
+      G_GNUC_FALLTHROUGH;
+    case GDK_TOUCHPAD_GESTURE_PHASE_END:
+      wlr_pointer_gestures_v1_send_hold_end (priv->pointer_gestures,
+                                             priv->seat,
+                                             time_msec,
+                                             cancel);
+      break;
+    default:
+      break;
+    }
+}
+
+static gboolean
+on_touchpad_gesture_controller_event (GtkEventControllerLegacy   *self,
+                                      GdkEvent                   *event,
+                                      CasildaCompositorPrivate   *priv)
+{
+  uint32_t time_msec = gtk_event_controller_get_current_event_time (GTK_EVENT_CONTROLLER (self));
+
+  switch (gdk_event_get_event_type (event))
+    {
+    case GDK_TOUCHPAD_SWIPE:
+      on_touchpad_swipe_event (event, time_msec, gdk_touchpad_event_get_gesture_phase (event), priv);
+      return TRUE;
+    case GDK_TOUCHPAD_PINCH:
+      on_touchpad_pinch_event (event, time_msec, gdk_touchpad_event_get_gesture_phase (event), priv);
+      return TRUE;
+    case GDK_TOUCHPAD_HOLD:
+      on_touchpad_hold_event (event, time_msec, gdk_touchpad_event_get_gesture_phase (event), priv);
+      return TRUE;
+    default:
+      break;
+    }
+
+  return FALSE;
+}
+
+static void
 casilda_compositor_seat_key_notify (GtkEventControllerKey    *self,
                                     CasildaCompositorPrivate *priv,
                                     uint32_t                  key,
@@ -1730,6 +1871,8 @@ casilda_pointer_mode_init (CasildaCompositorPrivate *priv)
 
   priv->motion_controller = gtk_event_controller_motion_new ();
   priv->scroll_controller = gtk_event_controller_scroll_new (GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
+  priv->touchpad_gesture_controller = gtk_event_controller_legacy_new ();
+  gtk_event_controller_set_propagation_phase (GTK_EVENT_CONTROLLER (priv->touchpad_gesture_controller), GTK_PHASE_BUBBLE);
   priv->click_gesture = gtk_gesture_click_new ();
   gtk_gesture_single_set_button (GTK_GESTURE_SINGLE (priv->click_gesture), 0);
 
@@ -1753,6 +1896,10 @@ casilda_pointer_mode_init (CasildaCompositorPrivate *priv)
                     G_CALLBACK (on_scroll_controller_scroll_end),
                     priv);
 
+  g_signal_connect (priv->touchpad_gesture_controller, "event",
+                    G_CALLBACK (on_touchpad_gesture_controller_event),
+                    priv);
+
   g_signal_connect (priv->click_gesture, "pressed",
                     G_CALLBACK (on_click_gesture_pressed),
                     priv);
@@ -1762,10 +1909,12 @@ casilda_pointer_mode_init (CasildaCompositorPrivate *priv)
 
   gtk_widget_add_controller (priv->self, priv->motion_controller);
   gtk_widget_add_controller (priv->self, priv->scroll_controller);
+  gtk_widget_add_controller (priv->self, priv->touchpad_gesture_controller);
   gtk_widget_add_controller (priv->self, GTK_EVENT_CONTROLLER (priv->click_gesture));
 
   g_object_ref (priv->motion_controller);
   g_object_ref (priv->scroll_controller);
+  g_object_ref (priv->touchpad_gesture_controller);
   g_object_ref (priv->click_gesture);
 }
 
@@ -1910,6 +2059,7 @@ casilda_compositor_dispose (GObject *object)
 
   g_clear_object (&priv->motion_controller);
   g_clear_object (&priv->scroll_controller);
+  g_clear_object (&priv->touchpad_gesture_controller);
   g_clear_object (&priv->key_controller);
   g_clear_object (&priv->click_gesture);
   g_clear_object (&priv->adjustment[GTK_ORIENTATION_HORIZONTAL]);
@@ -2716,6 +2866,9 @@ casilda_compositor_wlr_init (CasildaCompositorPrivate *priv)
   struct wlr_cursor_shape_manager_v1 *cursor_shape_manager = wlr_cursor_shape_manager_v1_create (priv->wl_display, 2);
   priv->request_set_shape.notify = server_request_set_shape;
   wl_signal_add (&cursor_shape_manager->events.request_set_shape, &priv->request_set_shape);
+
+  /* Set up pointer-gestures-v1 */
+  priv->pointer_gestures = wlr_pointer_gestures_v1_create (priv->wl_display);
 
   /* Configure seat */
   priv->seat = wlr_seat_create (priv->wl_display, "seat0");
