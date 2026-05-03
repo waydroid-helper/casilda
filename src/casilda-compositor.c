@@ -156,6 +156,8 @@
  * ```
  */
 
+#include "config.h"
+
 #define _POSIX_C_SOURCE 199309L /* clock_gettime */
 #define WLR_USE_UNSTABLE 1
 #define G_LOG_DOMAIN "Casilda"
@@ -1712,7 +1714,7 @@ cursor_handle_surface_commit (struct wl_listener *listener, void *data)
       return;
     }
 
-  g_autoptr(GdkTexture) tex = wlr_buffer_as_gdk (buffer, NULL, NULL);
+  g_autoptr(GdkTexture) tex = casilda_buffer_texture_from_wlr (buffer, NULL, NULL);
 
   if (!tex)
     {
@@ -2403,7 +2405,7 @@ surface_commit (struct wlr_surface *surface)
   if (!buffer)
     return;
 
-  new_texture = wlr_buffer_as_gdk (buffer, &surface->current.buffer_damage, *stored_texture);
+  new_texture = casilda_buffer_texture_from_wlr (buffer, &surface->current.buffer_damage, *stored_texture);
   g_clear_object (stored_texture);
   *stored_texture = new_texture;
 }
@@ -2838,10 +2840,12 @@ casilda_compositor_wlr_init (CasildaCompositorPrivate *priv)
 {
   priv->wl_display = wl_display_create ();
 
+#ifdef ENABLE_DMABUF
   if (g_getenv ("CASILDA_FORCE_SOFTWARE") == NULL)
-    configure_dmabuf (priv->wl_display);
+    casilda_buffer_configure_dmabuf (priv->wl_display);
+#endif
 
-  configure_shm (priv->wl_display);
+  casilda_buffer_configure_shm (priv->wl_display);
 
   wlr_compositor_create (priv->wl_display, 6, NULL);
   wlr_subcompositor_create (priv->wl_display);

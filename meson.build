@@ -32,6 +32,11 @@ xkbcommon = dependency(
 
 config_h = configuration_data()
 config_h.set_quoted('PACKAGE_VERSION', meson.project_version())
+
+if get_option('dmabuf')
+config_h.set('ENABLE_DMABUF', true)
+endif
+
 configure_file(output: 'config.h', configuration: config_h)
 add_project_arguments(['-I' + meson.project_build_root()], language: 'c')
 

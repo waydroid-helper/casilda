@@ -28,10 +28,10 @@
 #include <gtk/gtk.h>
 
 G_GNUC_INTERNAL
-GdkTexture *wlr_buffer_as_gdk (struct wlr_buffer *buffer, pixman_region32_t *damage, GdkTexture *prev);
+void casilda_buffer_configure_shm (struct wl_display *wl_display);
 
 G_GNUC_INTERNAL
-void configure_shm (struct wl_display *wl_display);
+void casilda_buffer_configure_dmabuf (struct wl_display *wl_display);
 
 G_GNUC_INTERNAL
-void configure_dmabuf (struct wl_display *wl_display);
+GdkTexture *casilda_buffer_texture_from_wlr (struct wlr_buffer *buffer, pixman_region32_t *damage, GdkTexture *prev);

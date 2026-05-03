@@ -1,8 +1,8 @@
 api_version = '1.0'
 
 casilda_sources = [
+  'casilda-buffer.c',
   'casilda-compositor.c',
-  'casilda-compositor-buffers.c',
   'casilda-wayland-source.c',
 ]
 

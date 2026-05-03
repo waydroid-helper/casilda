@@ -1,4 +1,4 @@
-/* casilda-compositor-buffers.c: internal buffer management functions
+/* casilda-buffersc: internal buffer management functions
  *
  * Copyright (C) 2026 Val Packett
  *
@@ -24,14 +24,15 @@
 #define G_LOG_DOMAIN "Casilda"
 
 #include <drm_fourcc.h>
-
 #include <wlr/types/wlr_compositor.h>
-#include <wlr/types/wlr_shm.h>
 #include <wlr/types/wlr_linux_dmabuf_v1.h>
-
+#include <wlr/types/wlr_shm.h>
 #include "casilda-private.h"
+#include "config.h"
 
 #define FORMAT_UNSUPPORTED ((GdkMemoryFormat)-1)
+
+#ifdef ENABLE_DMABUF
 
 #if G_BYTE_ORDER == G_LITTLE_ENDIAN
 #  if (GTK_MAJOR_VERSION == 4) && (GTK_MINOR_VERSION >= 24)
@@ -93,7 +94,17 @@
     DRM_FORMAT(GDK_MEMORY_B8G8R8G8_422, DRM_FORMAT_UYVY) \
     DRM_FORMAT(GDK_MEMORY_R8G8B8G8_422, DRM_FORMAT_VYUY) \
     DRM_FORMATS_MAP_LE
+#else
 
+#define DRM_FORMATS_MAP \
+    DRM_FORMAT(GDK_MEMORY_B8G8R8A8_PREMULTIPLIED, DRM_FORMAT_ARGB8888) \
+    DRM_FORMAT(GDK_MEMORY_A8R8G8B8_PREMULTIPLIED, DRM_FORMAT_BGRA8888) \
+    DRM_FORMAT(GDK_MEMORY_B8G8R8X8, DRM_FORMAT_XRGB8888) \
+    DRM_FORMAT(GDK_MEMORY_X8R8G8B8, DRM_FORMAT_BGRX8888) \
+    DRM_FORMAT(GDK_MEMORY_B8G8R8, DRM_FORMAT_RGB888) \
+    DRM_FORMAT(GDK_MEMORY_R8G8B8, DRM_FORMAT_BGR888)
+
+#endif
 
 static inline GdkMemoryFormat
 _gdk_format_from_drm_format (const uint32_t fourcc)
@@ -127,6 +138,67 @@ cairo_region_from_pixman (pixman_region32_t *pixman_region)
 
   return region;
 }
+
+static inline GdkTexture *
+wlr_shm_buffer_as_gdk (struct wlr_buffer *buffer, struct wlr_shm_attributes *attrs, pixman_region32_t *damage, GdkTexture *prev)
+{
+  g_autoptr (GdkMemoryTextureBuilder) builder = gdk_memory_texture_builder_new ();
+  g_autoptr (GBytes) bytes = NULL;
+  GdkMemoryFormat format;
+  uint32_t drm_format;
+  size_t stride;
+  void *data;
+
+  if (!wlr_buffer_begin_data_ptr_access (buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ,
+                                         &data, &drm_format, &stride))
+    {
+      g_warning ("Failed to access shared memory buffer %p", buffer);
+      return NULL;
+    }
+
+  format = _gdk_format_from_drm_format (drm_format);
+
+  if (format == FORMAT_UNSUPPORTED)
+    {
+      g_warning_once ("Unsupported texture format %x", format);
+      wlr_buffer_end_data_ptr_access (buffer);
+      return NULL;
+    }
+
+  gdk_memory_texture_builder_set_format (builder, format);
+  gdk_memory_texture_builder_set_width (builder, attrs->width);
+  gdk_memory_texture_builder_set_height (builder, attrs->height);
+  gdk_memory_texture_builder_set_stride (builder, stride);
+  gdk_memory_texture_builder_set_update_texture (builder, prev);
+
+  /* Copy to have ownership, buffer will be gone after exit from the commit listener */
+  bytes = g_bytes_new (data, stride * attrs->height);
+  gdk_memory_texture_builder_set_bytes (builder, bytes);
+
+  if (damage && pixman_region32_not_empty (damage))
+    {
+      cairo_region_t *region = cairo_region_from_pixman (damage);
+      gdk_memory_texture_builder_set_update_region (builder, region);
+      cairo_region_destroy (region);
+    }
+
+  GdkTexture *result = gdk_memory_texture_builder_build (builder);
+  wlr_buffer_end_data_ptr_access (buffer);
+  return result;
+}
+
+void
+casilda_buffer_configure_shm (struct wl_display *wl_display)
+{
+#define DRM_FORMAT(gdk, drm) drm,
+  static const uint32_t shm_formats[] = { DRM_FORMATS_MAP };
+#undef DRM_FORMAT
+
+  wlr_shm_create (wl_display, 2, shm_formats, G_N_ELEMENTS (shm_formats));
+};
+
+
+#ifdef ENABLE_DMABUF
 
 typedef struct {
   int n_planes;
@@ -182,84 +254,6 @@ wlr_dmabuf_buffer_as_gdk (struct wlr_dmabuf_attributes *attrs, pixman_region32_t
     }
   return result;
 }
-
-static inline GdkTexture *
-wlr_shm_buffer_as_gdk (struct wlr_buffer *buffer, struct wlr_shm_attributes *attrs, pixman_region32_t *damage, GdkTexture *prev)
-{
-  g_autoptr (GdkMemoryTextureBuilder) builder = gdk_memory_texture_builder_new ();
-  g_autoptr (GBytes) bytes = NULL;
-  GdkMemoryFormat format;
-  uint32_t drm_format;
-  size_t stride;
-  void *data;
-
-  if (!wlr_buffer_begin_data_ptr_access (buffer, WLR_BUFFER_DATA_PTR_ACCESS_READ,
-                                         &data, &drm_format, &stride))
-    {
-      g_warning ("Failed to access shared memory buffer %p", buffer);
-      return NULL;
-    }
-
-  format = _gdk_format_from_drm_format (drm_format);
-
-  if (format == FORMAT_UNSUPPORTED)
-    {
-      g_warning_once ("Unsupported texture format %x", format);
-      wlr_buffer_end_data_ptr_access (buffer);
-      return NULL;
-    }
-
-  gdk_memory_texture_builder_set_format (builder, format);
-  gdk_memory_texture_builder_set_width (builder, attrs->width);
-  gdk_memory_texture_builder_set_height (builder, attrs->height);
-  gdk_memory_texture_builder_set_stride (builder, stride);
-  gdk_memory_texture_builder_set_update_texture (builder, prev);
-
-  /* Copy to have ownership, buffer will be gone after exit from the commit listener */
-  bytes = g_bytes_new (data, stride * attrs->height);
-  gdk_memory_texture_builder_set_bytes (builder, bytes);
-
-  if (damage && pixman_region32_not_empty (damage))
-    {
-      cairo_region_t *region = cairo_region_from_pixman (damage);
-      gdk_memory_texture_builder_set_update_region (builder, region);
-      cairo_region_destroy (region);
-    }
-
-  GdkTexture *result = gdk_memory_texture_builder_build (builder);
-  wlr_buffer_end_data_ptr_access (buffer);
-  return result;
-}
-
-GdkTexture *
-wlr_buffer_as_gdk (struct wlr_buffer *buffer, pixman_region32_t *damage, GdkTexture *prev)
-{
-  struct wlr_shm_attributes shm_attrs;
-  struct wlr_dmabuf_attributes dmabuf_attrs;
-
-  if (wlr_buffer_get_dmabuf (buffer, &dmabuf_attrs))
-    return wlr_dmabuf_buffer_as_gdk (&dmabuf_attrs, damage, prev);
-
-  if (wlr_buffer_get_shm (buffer, &shm_attrs))
-    return wlr_shm_buffer_as_gdk (buffer, &shm_attrs, damage, prev);
-
-  g_warning ("Unsupported buffer kind @ %p", buffer);
-  return NULL;
-}
-
-
-static const uint32_t shm_formats[] = {
-#define DRM_FORMAT(gdk, drm) drm,
-DRM_FORMATS_MAP
-#undef DRM_FORMAT
-};
-
-void
-configure_shm (struct wl_display *wl_display)
-{
-  wlr_shm_create (wl_display, 2, shm_formats, G_N_ELEMENTS (shm_formats));
-};
-
 
 static dev_t
 find_used_drm_node ()
@@ -335,7 +329,7 @@ dev_found:
 }
 
 void
-configure_dmabuf (struct wl_display *wl_display)
+casilda_buffer_configure_dmabuf (struct wl_display *wl_display)
 {
   GdkDmabufFormats *gdk_formats = gdk_display_get_dmabuf_formats (gdk_display_get_default ());
   struct wlr_linux_dmabuf_feedback_v1 feedback = {0};
@@ -352,18 +346,20 @@ configure_dmabuf (struct wl_display *wl_display)
       // formats supported by Gdk for importing!
       // https://gitlab.gnome.org/GNOME/gtk/-/issues/8148
       gdk_dmabuf_formats_get_format (gdk_formats, i, &fourcc, &modifier);
+
+#define DRM_FORMAT(gdk, drm) case drm:
+
       switch (fourcc)
         {
-#define DRM_FORMAT(gdk, drm) case drm:
-DRM_FORMATS_MAP
-#undef DRM_FORMAT
-          if (!wlr_drm_format_set_add (&tranche->formats, fourcc, modifier))
-            g_warning ("Failed to add dmabuf format %x/%lx", fourcc, modifier);
+          DRM_FORMATS_MAP
+            if (!wlr_drm_format_set_add (&tranche->formats, fourcc, modifier))
+              g_warning ("Failed to add dmabuf format %x/%lx", fourcc, modifier);
           break;
-        default:
-          g_debug ("Skipping dmabuf format %x/%lx as unknown to Gdk", fourcc, modifier);
+          default:
+            g_debug ("Skipping dmabuf format %x/%lx as unknown to Gdk", fourcc, modifier);
         }
     }
+#undef DRM_FORMAT
 
   // Unfortunately GTK does not share which DRM node it is using..
   // https://gitlab.gnome.org/GNOME/gtk/-/issues/8149
@@ -373,6 +369,38 @@ DRM_FORMATS_MAP
   if (feedback.main_device <= 0)
     feedback.main_device = tranche->target_device = find_first_drm_node();
 
-  wlr_linux_dmabuf_v1_create (wl_display, 5, &feedback);
-  wlr_linux_dmabuf_feedback_v1_finish (&feedback);
+  if (feedback.main_device > 0)
+    {
+      wlr_linux_dmabuf_v1_create (wl_display, 5, &feedback);
+      wlr_linux_dmabuf_feedback_v1_finish (&feedback);
+    }
+}
+
+#else
+
+void
+casilda_buffer_configure_dmabuf (G_GNUC_UNUSED struct wl_display *wl_display)
+{
+  g_warning ("DMABUF support is not enabled");
+}
+
+#endif
+
+GdkTexture *
+casilda_buffer_texture_from_wlr (struct wlr_buffer *buffer, pixman_region32_t *damage, GdkTexture *prev)
+{
+#ifdef ENABLE_DMABUF
+  struct wlr_dmabuf_attributes dmabuf_attrs;
+
+  if (wlr_buffer_get_dmabuf (buffer, &dmabuf_attrs))
+    return wlr_dmabuf_buffer_as_gdk (&dmabuf_attrs, damage, prev);
+#endif
+
+  struct wlr_shm_attributes shm_attrs;
+
+  if (wlr_buffer_get_shm (buffer, &shm_attrs))
+    return wlr_shm_buffer_as_gdk (buffer, &shm_attrs, damage, prev);
+
+  g_warning ("Unsupported buffer kind @ %p", buffer);
+  return NULL;
 }

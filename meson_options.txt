@@ -1,4 +1,10 @@
 option(
+    'dmabuf',
+    type: 'boolean',
+    value: true,
+    description: 'Enable dmabuf support'
+)
+option(
     'vapi',
     type: 'boolean',
     value: false,

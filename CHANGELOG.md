@@ -8,77 +8,46 @@ Casilda used even/odd minor numbers to differentiate between stable and
 development releases.
 
 ## Unreleased
- 
+
  - Drop wlr_renderer, import buffers directly (Val Packett)
  - Handle buffer transforms (Val Packett)
  - Add support for continuous scroll events (Val Packett)
  - Add touchpad gesture support (Val Packett)
+ - Add option to disable dmabuf support at build time
+ 
+### Packaging
+
+ - Added dmabuf option to disable dmabuf extension
 
 ## 1.2.4
 
 2026-04-19 - 1.2.4 Third bugfix release
 
+ - Add basic fractional scale support
+ - Add viewporter support
+ - Add support for cursor shape
+ - Forward keyboard layout changes to clients.
+ - Snap textures to device pixel grid on fractional scale
+ - Improve virtual size calculation
+ - Fix maximized/fullscreen autoresize on compositor size allocation
  - Add support for non fractional scale
  - Add support for popups reposition
+ - Migrated to wlroots 0.20
+ - Fix GdkTexture leak
+ 
+### Packaging
+
+ - Casilda now depends on wlroots 0.20 instead of 0.18
+ - Use installed headers instead of using wayland_scanner to generate them
+ - Casilda now depends on Gtk 4.22.2 (needed for a leak fix on some vulkan drivers)
 
 ### Issues
 
  - #19 Add support for popups reposition
  - #16 Firefox GTK backdrop/shadow not scaled correctly
-
-### Packaging
-
- - Casilda now depends on Gtk 4.22.2 (needed for a leak fix on some vulkan drivers)
-
-## 1.2.3
-
-2026-04-08 - 1.2.3 Second bugfix release
-
- - Snap textures to device pixel grid on fractional scale
- - Improve virtual size calculation
- - Fix maximized/fullscreen autoresize on compositor size allocation
-
-### Issues
-
  - #14 "Support for fractional scaling snap to device grid"
-
-## 1.2.2
-
-2026-04-03 - 1.2.2 Bugfix release
-
- - Add basic fractional scale support
- - Add viewporter support
- - Add support for cursor shape
- - Forward keyboard layout changes to clients.
-
-### Issues
-
- - Fix issue #13 "Wrong cursor size on client windows"
- - Fix issue #5 "Track keymap layout changes"
-
-### Packaging
-
- - Casilda now depends on wlroots 0.20 instead of 0.19
- - Use installed headers instead of using wayland_scanner to generate them
-
-## 1.2.1
-
-2026-03-17 - 1.2.1 Bugfix release
-
- - Fix GdkTexture leak
-
-## 1.2.0
-
-2026-03-06 - 1.2 Release
-
- - Migrated to wlroots 0.19
-
-### Packaging
-
- - Casilda now depends on wlroots 0.19 instead of 0.18
-
-### Issues
-
+ - #13 "Wrong cursor size on client windows"
+ - #5 "Track keymap layout changes"
  - #12 "Support for wlroots-0.19"
 
 ## 1.0.0
