@@ -7,6 +7,13 @@ packaging changes like new dependencies or build system changes.
 Casilda used even/odd minor numbers to differentiate between stable and
 development releases.
 
+## Unreleased
+ 
+ - Drop wlr_renderer, import buffers directly (Val Packett)
+ - Handle buffer transforms (Val Packett)
+ - Add support for continuous scroll events (Val Packett)
+ - Add touchpad gesture support (Val Packett)
+
 ## 1.2.4
 
 2026-04-19 - 1.2.4 Third bugfix release
