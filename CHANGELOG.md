@@ -7,7 +7,9 @@ packaging changes like new dependencies or build system changes.
 Casilda used even/odd minor numbers to differentiate between stable and
 development releases.
 
-## Unreleased
+## 1.4.0
+
+2026-05-22 - Val Packett Release!
 
  - Drop wlr_renderer, import buffers directly (Val Packett)
  - Handle buffer transforms (Val Packett)
