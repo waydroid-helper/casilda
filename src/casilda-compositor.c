@@ -671,6 +671,9 @@ casilda_compositor_set_output_resolution (CasildaCompositorPrivate *priv, gint o
 static void
 surface_notify_scale (struct wlr_surface *surface, gfloat scale)
 {
+  if (scale < 1.0f)
+    scale = 1.0f;
+
   wlr_fractional_scale_v1_notify_scale (surface, scale);
   wlr_surface_set_preferred_buffer_scale (surface, ceil (scale));
 }
@@ -1832,6 +1835,8 @@ casilda_compositor_output_init (CasildaCompositorPrivate *priv)
   /* Actual size will be set on size_allocate() */
   wlr_output_state_set_custom_mode (&state, 0, 0, 0);
 
+  wlr_output_state_set_scale (&state, priv->scale);
+
   /* Init wlr output */
   wlr_output_init (&priv->output,
                    &priv->backend,
@@ -2028,6 +2033,8 @@ casilda_compositor_constructed (GObject *object)
   CasildaCompositorPrivate *priv = GET_PRIVATE (object);
 
   priv->self = GTK_WIDGET (object);
+
+  priv->scale = 1.0;
 
   /* Toplevel state */
   priv->toplevel_state = g_hash_table_new_full (g_str_hash,
