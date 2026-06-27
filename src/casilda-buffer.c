@@ -250,7 +250,7 @@ wlr_dmabuf_buffer_as_gdk (struct wlr_dmabuf_attributes *attrs, pixman_region32_t
   if (error)
     {
       g_warning ("Failed to import dmabuf texture: %s", error->message);
-      g_free(owned_fds);
+      free_owned_fds (owned_fds);
     }
   return result;
 }
