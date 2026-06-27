@@ -2097,9 +2097,12 @@ casilda_compositor_finalize (GObject *object)
   wlr_keyboard_finish (&priv->keyboard);
   wlr_pointer_finish (&priv->pointer);
   wlr_backend_destroy (&priv->backend);
-  wl_display_destroy (priv->wl_display);
 
   g_source_destroy (priv->wl_source);
+  g_source_unref (priv->wl_source);
+  priv->wl_source = NULL;
+
+  wl_display_destroy (priv->wl_display);
 
   G_OBJECT_CLASS (casilda_compositor_parent_class)->finalize (object);
 }
