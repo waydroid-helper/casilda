@@ -1680,17 +1680,17 @@ on_key_controller_modifiers (G_GNUC_UNUSED GtkEventControllerKey *self,
 
   if (state & GDK_SHIFT_MASK)
     wl_state |= WLR_MODIFIER_SHIFT;
-  else if (state & GDK_LOCK_MASK)
+  if (state & GDK_LOCK_MASK)
     wl_state |= WLR_MODIFIER_CAPS;
-  else if (state & GDK_CONTROL_MASK)
+  if (state & GDK_CONTROL_MASK)
     wl_state |= WLR_MODIFIER_CTRL;
-  else if (state & GDK_ALT_MASK)
+  if (state & GDK_ALT_MASK)
     wl_state |= WLR_MODIFIER_ALT;
-  else if (state & GDK_SUPER_MASK)
+  if (state & GDK_SUPER_MASK)
     wl_state |= WLR_MODIFIER_LOGO;
-  else if (state & GDK_HYPER_MASK)
+  if (state & GDK_HYPER_MASK)
     wl_state |= WLR_MODIFIER_MOD2;
-  else if (state & GDK_META_MASK)
+  if (state & GDK_META_MASK)
     wl_state |= WLR_MODIFIER_MOD3;
 
   modifiers.depressed = wl_state;
