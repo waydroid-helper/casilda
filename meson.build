@@ -34,13 +34,19 @@ config_h = configuration_data()
 config_h.set_quoted('PACKAGE_VERSION', meson.project_version())
 
 if get_option('dmabuf')
-config_h.set('ENABLE_DMABUF', true)
+  config_h.set('ENABLE_DMABUF', true)
 endif
 
 configure_file(output: 'config.h', configuration: config_h)
 add_project_arguments(['-I' + meson.project_build_root()], language: 'c')
 
 gidocgen = find_program('gi-docgen', required: get_option('documentation'), native: true)
+
+summary({
+  'dmabuf': get_option('dmabuf'),
+  'vapi': get_option('vapi'),
+  'documentation': get_option('documentation'),
+}, bool_yn: true)
 
 subdir('src')
 subdir('examples')
