@@ -1,6 +1,6 @@
 project('casilda','c',
   version: '1.4.0',
-  meson_version: '>= 1.0.0',
+  meson_version: '>= 1.1.0',
   default_options: [
     'warning_level=2',
     'werror=false',
@@ -14,6 +14,7 @@ gnome = import('gnome')
 version_split = meson.project_version().split('.')
 
 gtk4_dep = dependency('gtk4', version: '>= 4.22.2')
+libdrm_dep = dependency('libdrm')
 pixman_dep = dependency('pixman-1', version: '>=0.42.0')
 wayland_server_dep = dependency('wayland-server', version: '>=1.22')
 wlroots_dep = dependency('wlroots-0.20', version: '>= 0.20')
@@ -34,13 +35,19 @@ config_h = configuration_data()
 config_h.set_quoted('PACKAGE_VERSION', meson.project_version())
 
 if get_option('dmabuf')
-config_h.set('ENABLE_DMABUF', true)
+  config_h.set('ENABLE_DMABUF', true)
 endif
 
-configure_file(output: 'config.h', configuration: config_h)
+configure_file(output: 'casilda-config.h', configuration: config_h)
 add_project_arguments(['-I' + meson.project_build_root()], language: 'c')
 
 gidocgen = find_program('gi-docgen', required: get_option('documentation'), native: true)
+
+summary({
+  'dmabuf': get_option('dmabuf'),
+  'vapi': get_option('vapi'),
+  'documentation': get_option('documentation'),
+}, bool_yn: true)
 
 subdir('src')
 subdir('examples')

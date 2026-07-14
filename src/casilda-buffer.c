@@ -28,7 +28,7 @@
 #include <wlr/types/wlr_linux_dmabuf_v1.h>
 #include <wlr/types/wlr_shm.h>
 #include "casilda-private.h"
-#include "config.h"
+#include "casilda-config.h"
 
 #define FORMAT_UNSUPPORTED ((GdkMemoryFormat)-1)
 

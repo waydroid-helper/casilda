@@ -156,7 +156,7 @@
  * ```
  */
 
-#include "config.h"
+#include "casilda-config.h"
 
 #define _POSIX_C_SOURCE 199309L /* clock_gettime */
 #define WLR_USE_UNSTABLE 1

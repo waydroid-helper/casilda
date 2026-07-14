@@ -27,6 +27,7 @@ casilda_headers += configure_file(
 
 casilda_deps = [
   gtk4_dep,
+  libdrm_dep,
   wlroots_dep,
   xkbcommon,
   wayland_server_dep,
