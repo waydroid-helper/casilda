@@ -440,8 +440,29 @@ debug_snapshot_border (GtkSnapshot *snapshot,
                               (GdkRGBA[4]) { COLOR, COLOR, COLOR, COLOR });
 #undef COLOR
 }
+
+static void
+debug_snapshot_toplevel_border (GtkSnapshot *snapshot, CasildaCompositorToplevel *toplevel, gfloat r, gfloat g, gfloat b)
+{
+  struct wlr_surface *surface;
+  struct wlr_box tbox = {0, };
+
+  if (!toplevel->xdg_toplevel || xdg_surface_get_data (toplevel->xdg_toplevel->base, &surface, &tbox))
+    return;
+
+  GdkTexture *texture = surface->data;
+
+  if (texture)
+    debug_snapshot_border (snapshot,
+                           toplevel->x - tbox.x,
+                           toplevel->y - tbox.y,
+                           gdk_texture_get_width (texture),
+                           gdk_texture_get_height (texture),
+                           r, g, b);
+}
+
 #else
-#define debug_snapshot_border(s,x,y,w,h,r,g,b)
+#define debug_snapshot_toplevel_border(s,t,r,g,b)
 #endif
 
 
@@ -620,6 +641,8 @@ casilda_compositor_snapshot_toplevel (CasildaCompositorToplevel *toplevel, Snaps
       graphene_vec4_init (&offset, 0, 0, 0, 0);
       gtk_snapshot_push_color_matrix (data->snapshot, &matrix, &offset);
     }
+
+  debug_snapshot_toplevel_border (data->snapshot, toplevel, 1, 0, 0);
 
   snapshot_surface (surface, data, toplevel->x - tbox.x, toplevel->y - tbox.y);
 
@@ -1064,6 +1087,18 @@ casilda_compositor_toplevel_save_size (CasildaCompositorToplevel *toplevel,
 }
 
 static void
+casilda_compositor_toplevel_save_state (CasildaCompositorToplevel *toplevel)
+{
+  struct wlr_xdg_toplevel *xdg_toplevel = toplevel->xdg_toplevel;
+  struct wlr_box geometry = xdg_toplevel->base->geometry;
+
+  toplevel->old_state.x = toplevel->x;
+  toplevel->old_state.y = toplevel->y;
+  toplevel->old_state.width = geometry.width;
+  toplevel->old_state.height = geometry.height;
+}
+
+static void
 casilda_compositor_toplevel_toggle_maximize_fullscreen (CasildaCompositorToplevel *toplevel,
                                                         gboolean                   fullscreen)
 {
@@ -1101,13 +1136,7 @@ casilda_compositor_toplevel_toggle_maximize_fullscreen (CasildaCompositorTopleve
   if (value)
     {
       GtkWidget *widget = priv->self;
-      struct wlr_box geometry = xdg_toplevel->base->geometry;
-
-      toplevel->old_state.x = toplevel->x;
-      toplevel->old_state.y = toplevel->y;
-      toplevel->old_state.width = geometry.width;
-      toplevel->old_state.height = geometry.height;
-
+      casilda_compositor_toplevel_save_state (toplevel);
       casilda_compositor_toplevel_configure (toplevel,
                                              0, 0,
                                              gtk_widget_get_width (widget),
@@ -2358,6 +2387,20 @@ xdg_toplevel_map (struct wl_listener *listener, G_GNUC_UNUSED void *data)
                                                  state->width,
                                                  state->height);
         }
+    }
+  else if (xdg_toplevel->requested.fullscreen || xdg_toplevel->requested.maximized)
+    {
+      GtkWidget *widget = toplevel->priv->self;
+
+      casilda_compositor_toplevel_save_state (toplevel);
+
+      xdg_toplevel->scheduled.fullscreen = xdg_toplevel->requested.fullscreen;
+      xdg_toplevel->scheduled.maximized = xdg_toplevel->requested.maximized;
+
+      casilda_compositor_toplevel_configure (toplevel,
+                                             0, 0,
+                                             gtk_widget_get_width (widget),
+                                             gtk_widget_get_height (widget));
     }
   else
     casilda_compositor_focus_toplevel (toplevel, xdg_toplevel->base->surface);
