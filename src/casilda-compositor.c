@@ -426,23 +426,43 @@ xdg_surface_get_data (struct wlr_xdg_surface *xdg_surface, struct wlr_surface **
   return FALSE;
 }
 
+static void
+casilda_compositor_get_scroll_offset (CasildaCompositorPrivate *priv, gint *x, gint *y)
+{
+  if (priv->adjustment[GTK_ORIENTATION_HORIZONTAL])
+    *x = gtk_adjustment_get_value (priv->adjustment[GTK_ORIENTATION_HORIZONTAL]);
+  else
+    *x = 0;
+
+  if (priv->adjustment[GTK_ORIENTATION_VERTICAL])
+    *y = gtk_adjustment_get_value (priv->adjustment[GTK_ORIENTATION_VERTICAL]);
+  else
+    *y = 0;
+}
 
 #if ENABLE_BORDERS
 static void
-debug_snapshot_border (GtkSnapshot *snapshot,
+debug_snapshot_border (CasildaCompositorPrivate *priv,
+                       GtkSnapshot *snapshot,
                        gint x, gint y, gint w, gint h,
                        gfloat r, gfloat g, gfloat b)
 {
+  gint offset_x, offset_y;
+
+  casilda_compositor_get_scroll_offset (priv, &offset_x, &offset_y);
+
 #define COLOR { r, g, b, 1 }
   gtk_snapshot_append_border (snapshot,
-                              &GSK_ROUNDED_RECT_INIT (x, y, w, h),
+                              &GSK_ROUNDED_RECT_INIT (x-offset_x, y-offset_y, w, h),
                               (float[4]) { 1, 1, 1, 1 },
                               (GdkRGBA[4]) { COLOR, COLOR, COLOR, COLOR });
 #undef COLOR
 }
 
 static void
-debug_snapshot_toplevel_border (GtkSnapshot *snapshot, CasildaCompositorToplevel *toplevel, gfloat r, gfloat g, gfloat b)
+debug_snapshot_toplevel_border (GtkSnapshot *snapshot,
+                                CasildaCompositorToplevel *toplevel,
+                                gfloat r, gfloat g, gfloat b)
 {
   struct wlr_surface *surface;
   struct wlr_box tbox = {0, };
@@ -453,7 +473,8 @@ debug_snapshot_toplevel_border (GtkSnapshot *snapshot, CasildaCompositorToplevel
   GdkTexture *texture = surface->data;
 
   if (texture)
-    debug_snapshot_border (snapshot,
+    debug_snapshot_border (toplevel->priv,
+                           snapshot,
                            toplevel->x - tbox.x,
                            toplevel->y - tbox.y,
                            gdk_texture_get_width (texture),
@@ -462,6 +483,7 @@ debug_snapshot_toplevel_border (GtkSnapshot *snapshot, CasildaCompositorToplevel
 }
 
 #else
+#define debug_snapshot_border(p,s,x,y,w,h,r,g,b)
 #define debug_snapshot_toplevel_border(s,t,r,g,b)
 #endif
 
@@ -656,20 +678,6 @@ casilda_compositor_snapshot_toplevel (CasildaCompositorToplevel *toplevel, Snaps
   /* Recurse toplevel transient windows */
   for (GList *l = toplevel->toplevels; l; l = g_list_next (l))
     casilda_compositor_snapshot_toplevel (l->data, data);
-}
-
-static void
-casilda_compositor_get_scroll_offset (CasildaCompositorPrivate *priv, gint *x, gint *y)
-{
-  if (priv->adjustment[GTK_ORIENTATION_HORIZONTAL])
-    *x = gtk_adjustment_get_value (priv->adjustment[GTK_ORIENTATION_HORIZONTAL]);
-  else
-    *x = 0;
-
-  if (priv->adjustment[GTK_ORIENTATION_VERTICAL])
-    *y = gtk_adjustment_get_value (priv->adjustment[GTK_ORIENTATION_VERTICAL]);
-  else
-    *y = 0;
 }
 
 static inline gboolean
@@ -2738,6 +2746,15 @@ server_new_xdg_toplevel (struct wl_listener *listener, void *data)
   surface_notify_scale (xdg_toplevel->base->surface, priv->scale);
 }
 
+static CasildaCompositorToplevel *
+get_popup_root_toplevel (CasildaCompositorPopup *popup)
+{
+  if (popup->toplevel)
+    return popup->toplevel;
+
+  return get_popup_root_toplevel (popup->parent);
+}
+
 /* Leave a margin so that popups are not right next to the compositor border */
 #define POSITIONER_MARGIN 4
 
@@ -2751,7 +2768,7 @@ xdg_popup_commit (struct wl_listener *listener, G_GNUC_UNUSED void *data)
 
   if (popup->xdg_popup->base->initial_commit)
     {
-      CasildaCompositorToplevel *toplevel = popup->toplevel;
+      CasildaCompositorToplevel *toplevel = get_popup_root_toplevel (popup);
       struct wlr_box *geo = &toplevel->xdg_toplevel->base->geometry;
       gint offset_x, offset_y;
 
