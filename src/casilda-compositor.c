@@ -2099,8 +2099,7 @@ casilda_compositor_finalize (GObject *object)
   wlr_backend_destroy (&priv->backend);
 
   g_source_destroy (priv->wl_source);
-  g_source_unref (priv->wl_source);
-  priv->wl_source = NULL;
+  g_clear_pointer (&priv->wl_source, g_source_unref);
 
   wl_display_destroy (priv->wl_display);
 
