@@ -195,7 +195,7 @@ casilda_buffer_configure_shm (struct wl_display *wl_display)
 #undef DRM_FORMAT
 
   wlr_shm_create (wl_display, 2, shm_formats, G_N_ELEMENTS (shm_formats));
-};
+}
 
 
 #ifdef ENABLE_DMABUF
@@ -258,7 +258,7 @@ wlr_dmabuf_buffer_as_gdk (struct wlr_dmabuf_attributes *attrs, pixman_region32_t
 static dev_t
 find_used_drm_node ()
 {
-  dev_t result = -1;
+  dev_t result = 0;
   char target_name[PATH_MAX] = {0};
   struct dirent *dp;
   struct stat stat;
@@ -274,7 +274,7 @@ find_used_drm_node ()
   while ((dp = readdir (dir)) != NULL) {
     if (strcmp (dp->d_name, ".") == 0 || strcmp (dp->d_name, "..") == 0)
       continue;
-    int len = readlinkat (dir_fd, dp->d_name, target_name, PATH_MAX - 1);
+    ssize_t len = readlinkat (dir_fd, dp->d_name, target_name, PATH_MAX - 1);
     if (len < 0)
       continue;
     target_name[len] = '\0';
@@ -298,7 +298,7 @@ dev_found:
 static dev_t
 find_first_drm_node ()
 {
-  dev_t result = -1;
+  dev_t result = 0;
   struct dirent *dp;
   struct stat stat;
 
@@ -366,10 +366,10 @@ casilda_buffer_configure_dmabuf (struct wl_display *wl_display)
 #ifdef __linux__
   feedback.main_device = tranche->target_device = find_used_drm_node();
 #endif
-  if (feedback.main_device <= 0)
+  if (!feedback.main_device)
     feedback.main_device = tranche->target_device = find_first_drm_node();
 
-  if (feedback.main_device > 0)
+  if (feedback.main_device)
     {
       wlr_linux_dmabuf_v1_create (wl_display, 5, &feedback);
       wlr_linux_dmabuf_feedback_v1_finish (&feedback);
