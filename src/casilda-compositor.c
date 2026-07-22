@@ -291,6 +291,7 @@ typedef struct
 
   struct wl_listener on_request_cursor;
   struct wl_listener on_cursor_surface_commit;
+  struct wl_listener on_cursor_surface_destroy;
   gint               hotspot_x;
   gint               hotspot_y;
   GdkTexture        *cursor_gdk_texture;
@@ -894,6 +895,12 @@ casilda_compositor_cursor_handler_remove (CasildaCompositorPrivate *priv)
     {
       wl_list_remove (&priv->on_cursor_surface_commit.link);
       memset (&priv->on_cursor_surface_commit, 0, sizeof (struct wl_listener));
+    }
+
+  if (priv->on_cursor_surface_destroy.notify)
+    {
+      wl_list_remove (&priv->on_cursor_surface_destroy.link);
+      memset (&priv->on_cursor_surface_destroy, 0, sizeof (struct wl_listener));
     }
 }
 
@@ -1782,6 +1789,14 @@ cursor_handle_surface_commit (struct wl_listener *listener, void *data)
 }
 
 static void
+cursor_handle_surface_destroy (struct wl_listener *listener, G_GNUC_UNUSED void *data)
+{
+  CasildaCompositorPrivate *priv = wl_container_of (listener, priv, on_cursor_surface_destroy);
+
+  casilda_compositor_cursor_handler_remove (priv);
+}
+
+static void
 on_seat_request_cursor (struct wl_listener *listener, void *data)
 {
   CasildaCompositorPrivate *priv = wl_container_of (listener, priv, on_request_cursor);
@@ -1804,8 +1819,11 @@ on_seat_request_cursor (struct wl_listener *listener, void *data)
   casilda_compositor_cursor_handler_remove (priv);
 
   /* Update cursor once the surface has been committed */
-  wl_signal_add (&surface->events.commit, &priv->on_cursor_surface_commit);
   priv->on_cursor_surface_commit.notify = cursor_handle_surface_commit;
+  wl_signal_add (&surface->events.commit, &priv->on_cursor_surface_commit);
+
+  priv->on_cursor_surface_destroy.notify = cursor_handle_surface_destroy;
+  wl_signal_add (&surface->events.destroy, &priv->on_cursor_surface_destroy);
 }
 
 static bool
@@ -2132,6 +2150,8 @@ casilda_compositor_finalize (GObject *object)
   wl_list_remove (&priv->request_set_shape.link);
 
   wl_list_remove (&priv->on_request_cursor.link);
+
+  casilda_compositor_cursor_handler_remove (priv);
 
   g_clear_pointer (&priv->toplevel_state, g_hash_table_destroy);
   g_clear_pointer (&priv->socket, g_free);
