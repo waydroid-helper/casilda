@@ -230,6 +230,7 @@ typedef struct
   GtkEventController *touchpad_gesture_controller;
   GtkEventController *key_controller;
   GtkGesture         *click_gesture;
+  GdkDevice          *gkeyboard;
 
   /* Frame Clock state */
   GdkFrameClock                  *frame_clock;
@@ -1722,27 +1723,25 @@ on_key_controller_modifiers (G_GNUC_UNUSED GtkEventControllerKey *self,
                              GdkModifierType                      state,
                              CasildaCompositorPrivate            *priv)
 {
-  struct wlr_keyboard_modifiers modifiers = { 0, };
-  guint wl_state = 0;
+  guint depressed = 0;
 
   if (state & GDK_SHIFT_MASK)
-    wl_state |= WLR_MODIFIER_SHIFT;
+    depressed |= WLR_MODIFIER_SHIFT;
   if (state & GDK_LOCK_MASK)
-    wl_state |= WLR_MODIFIER_CAPS;
+    depressed |= WLR_MODIFIER_CAPS;
   if (state & GDK_CONTROL_MASK)
-    wl_state |= WLR_MODIFIER_CTRL;
+    depressed |= WLR_MODIFIER_CTRL;
   if (state & GDK_ALT_MASK)
-    wl_state |= WLR_MODIFIER_ALT;
+    depressed |= WLR_MODIFIER_ALT;
   if (state & GDK_SUPER_MASK)
-    wl_state |= WLR_MODIFIER_LOGO;
+    depressed |= WLR_MODIFIER_LOGO;
   if (state & GDK_HYPER_MASK)
-    wl_state |= WLR_MODIFIER_MOD2;
+    depressed |= WLR_MODIFIER_MOD2;
   if (state & GDK_META_MASK)
-    wl_state |= WLR_MODIFIER_MOD3;
+    depressed |= WLR_MODIFIER_MOD3;
 
-  modifiers.depressed = wl_state;
-
-  wlr_seat_keyboard_notify_modifiers (priv->seat, &modifiers);
+  priv->keyboard.modifiers.depressed = depressed;
+  wlr_seat_keyboard_notify_modifiers (priv->seat, &priv->keyboard.modifiers);
 
   return TRUE;
 }
@@ -2035,16 +2034,37 @@ on_gdk_keyboard_notify (GObject *object, GParamSpec *pspec, CasildaCompositor *c
     }
   else if (g_strcmp0 (pspec->name, "active-layout-index") == 0)
     {
-      /* Update layout/group index*/
-      priv->keyboard.modifiers.group = gdk_device_get_active_layout_index (gkeyboard);
+      gint i = gdk_device_get_active_layout_index (gkeyboard);
+      if (i >= 0)
+        {
+          /* Update layout/group index*/
+          priv->keyboard.modifiers.group = (guint) i;
+          wlr_seat_keyboard_notify_modifiers (priv->seat, &priv->keyboard.modifiers);
+        }
+    }
+  else if (g_strcmp0 (pspec->name, "caps-lock-state") == 0 ||
+           g_strcmp0 (pspec->name, "scroll-lock-state") == 0 ||
+           g_strcmp0 (pspec->name, "num-lock-state") == 0)
+    {
+      struct xkb_keymap *keymap = _gdk_device_get_xkb_keymap (gkeyboard);
+      xkb_mod_mask_t locked = 0;
+
+      if (gdk_device_get_caps_lock_state (priv->gkeyboard))
+        locked |= (1 << xkb_keymap_mod_get_index (keymap, XKB_MOD_NAME_CAPS));
+      if (gdk_device_get_scroll_lock_state (priv->gkeyboard))
+        locked |= (1 << xkb_keymap_mod_get_index (keymap, XKB_VMOD_NAME_SCROLL));
+      if (gdk_device_get_num_lock_state (priv->gkeyboard))
+        locked |= (1 << xkb_keymap_mod_get_index (keymap, XKB_MOD_NAME_NUM));
+
+      priv->keyboard.modifiers.locked = locked;
       wlr_seat_keyboard_notify_modifiers (priv->seat, &priv->keyboard.modifiers);
+      xkb_keymap_unref (keymap);
     }
 }
 
 static void
 casilda_compositor_keyboard_init (CasildaCompositorPrivate *priv)
 {
-  GdkDevice *gkeyboard;
   GdkDisplay *gdisplay;
   GdkSeat *gseat;
 
@@ -2052,14 +2072,14 @@ casilda_compositor_keyboard_init (CasildaCompositorPrivate *priv)
 
   gdisplay = gtk_widget_get_display (priv->self);
   gseat = gdk_display_get_default_seat (gdisplay);
-  gkeyboard = gdk_seat_get_keyboard (gseat);
+  priv->gkeyboard = g_object_ref (gdk_seat_get_keyboard (gseat));
 
   /* layout-names and active-layout-index notification */
-  g_signal_connect_object (gkeyboard, "notify", G_CALLBACK (on_gdk_keyboard_notify), priv->self, G_CONNECT_DEFAULT);
+  g_signal_connect_object (priv->gkeyboard, "notify", G_CALLBACK (on_gdk_keyboard_notify), priv->self, G_CONNECT_DEFAULT);
 
   wlr_seat_set_keyboard (priv->seat, &priv->keyboard);
 
-  priv->key_controller = gtk_event_controller_key_new ();
+  priv->key_controller = g_object_ref (gtk_event_controller_key_new ());
   g_signal_connect (priv->key_controller, "key-pressed",
                     G_CALLBACK (on_key_controller_key_pressed),
                     priv);
@@ -2069,8 +2089,9 @@ casilda_compositor_keyboard_init (CasildaCompositorPrivate *priv)
   g_signal_connect (priv->key_controller, "modifiers",
                     G_CALLBACK (on_key_controller_modifiers),
                     priv);
+
+  /* This takes ownership */
   gtk_widget_add_controller (priv->self, priv->key_controller);
-  g_object_ref (priv->key_controller);
 }
 
 static void
@@ -2128,6 +2149,7 @@ casilda_compositor_dispose (GObject *object)
   g_clear_object (&priv->click_gesture);
   g_clear_object (&priv->adjustment[GTK_ORIENTATION_HORIZONTAL]);
   g_clear_object (&priv->adjustment[GTK_ORIENTATION_VERTICAL]);
+  g_clear_object (&priv->gkeyboard);
 
   casilda_compositor_reset_cursor (priv);
 
