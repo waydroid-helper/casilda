@@ -7,7 +7,7 @@ packaging changes like new dependencies or build system changes.
 Casilda used even/odd minor numbers to differentiate between stable and
 development releases.
 
-## Unreleased
+## 1.5.0 Unreleased
 
  - Add clipboard support
  - Fix modifiers in pointer button press events
