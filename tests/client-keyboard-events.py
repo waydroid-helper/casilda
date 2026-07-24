@@ -15,10 +15,14 @@ class MyApplication(Gtk.Application):
         self.keyboard = self.window.get_display().get_default_seat().get_keyboard()
 
         box = Gtk.Box (orientation=Gtk.Orientation.VERTICAL, spacing=12)
-        self.press_label = Gtk.Label(halign=Gtk.Align.START)
-        self.release_label = Gtk.Label(halign=Gtk.Align.START)
-        self.mod_label = Gtk.Label(halign=Gtk.Align.START)
-        self.click_label = Gtk.Label(halign=Gtk.Align.START)
+
+        box.append(Gtk.Entry())
+        box.append(Gtk.Label(label="Some test text you can select to test the clipboard", selectable=True))
+
+        self.press_label = Gtk.Label(halign=Gtk.Align.START, selectable=True)
+        self.release_label = Gtk.Label(halign=Gtk.Align.START, selectable=True)
+        self.mod_label = Gtk.Label(halign=Gtk.Align.START, selectable=True)
+        self.click_label = Gtk.Label(halign=Gtk.Align.START, selectable=True)
 
         box.append(self.press_label)
         box.append(self.release_label)
@@ -43,15 +47,15 @@ class MyApplication(Gtk.Application):
 
     def handle_key_pressed(self, controller, keyval, keycode, state):
         self.press_label.set_text(f"EventControllerKey::key-pressed\n\t{keyval=} {keycode=}\n\t{state=}\n\t{self.keyboard.props.modifier_state=}")
-        return True
+        return False
 
     def handle_key_released(self, controller, keyval, keycode, state):
         self.release_label.set_text(f"EventControllerKey::key-released\n\t{keyval=} {keycode=}\n\t{state=}\n\t{self.keyboard.props.modifier_state=}")
-        return True
+        return False
 
     def handle_modifiers(self, controller, state):
         self.mod_label.set_text(f"EventControllerKey::modifiers\n\t{state}\n\t{self.keyboard.props.modifier_state=}")
-        return True
+        return False
 
     def click_released(self, controller, n, x, y):
         self.click_label.set_text(f"GestureClick::released\n\t{n=} {x=} {y=}\n\t{self.keyboard.props.modifier_state=}")

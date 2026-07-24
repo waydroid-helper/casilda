@@ -158,7 +158,7 @@
 
 #include "casilda-config.h"
 
-#define _POSIX_C_SOURCE 199309L /* clock_gettime */
+#define _POSIX_C_SOURCE 200809L /* clock_gettime */
 #define WLR_USE_UNSTABLE 1
 #define G_LOG_DOMAIN "Casilda"
 #define ENABLE_TEXTURE_DEBUG 0
@@ -241,6 +241,9 @@ typedef struct
 
   /* Renderer context */
   GdkGLContext *gl_context;
+
+  GdkClipboard *clipboard;
+  gulong        clipboard_source;
 
   /* Wayland display */
   struct wl_display *wl_display;
@@ -2301,6 +2304,12 @@ on_casilda_compositor_frame_clock_update (G_GNUC_UNUSED GdkFrameClock *self,
 }
 
 static void
+on_casilda_compositor_clipboard_changed (G_GNUC_UNUSED GObject *obj, CasildaCompositorPrivate *priv)
+{
+  casilda_clipboard_seat_set_selection (priv->clipboard, priv->seat);
+}
+
+static void
 casilda_compositor_realize (GtkWidget *widget)
 {
   CasildaCompositorPrivate *priv = GET_PRIVATE (widget);
@@ -2311,6 +2320,12 @@ casilda_compositor_realize (GtkWidget *widget)
   priv->frame_clock_source =
     g_signal_connect (priv->frame_clock, "update",
                       G_CALLBACK (on_casilda_compositor_frame_clock_update),
+                      priv);
+
+  priv->clipboard = gtk_widget_get_clipboard (widget);
+  priv->clipboard_source =
+    g_signal_connect (priv->clipboard, "changed",
+                      G_CALLBACK (on_casilda_compositor_clipboard_changed),
                       priv);
 }
 
@@ -2326,6 +2341,14 @@ casilda_compositor_unrealize (GtkWidget *widget)
     }
 
   priv->frame_clock = NULL;
+
+  if (priv->clipboard && priv->clipboard_source)
+    {
+      g_signal_handler_disconnect (priv->clipboard, priv->clipboard_source);
+      priv->clipboard_source = 0;
+    }
+
+  priv->clipboard = NULL;
 
   GTK_WIDGET_CLASS (casilda_compositor_parent_class)->unrealize (widget);
 }
@@ -2377,10 +2400,11 @@ seat_request_set_selection (struct wl_listener *listener, void *data)
 {
   CasildaCompositorPrivate *priv = wl_container_of (listener, priv, request_set_selection);
   struct wlr_seat_request_set_selection_event *event = data;
-  struct wlr_data_source *a;
 
   wlr_seat_set_selection (priv->seat, event->source, event->serial);
-  /* TODO: integrate with Gtk clipboard */
+
+  /* Integrate with Gtk clipboard */
+  casilda_clipboard_set_from_data_source (priv->clipboard, event->source);
 }
 
 static void

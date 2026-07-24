@@ -7,6 +7,24 @@ packaging changes like new dependencies or build system changes.
 Casilda used even/odd minor numbers to differentiate between stable and
 development releases.
 
+## Unreleased
+
+ - Add clipboard support
+ - Fix modifiers in pointer button press events
+ - Add keyboard Caps/Num/Scroll Lock support
+ - Fix popup of popup crash
+ - Fix maximized/fullscreen state handling
+ - Fix modifiers flags creation (Evgenii Danilin)
+ - Drop cursor surface listeners when the surface is destroyed (Evgenii Danilin)
+ - Close dup'd plane FDs when a dmabuf import fails (Evgenii Danilin)
+ - Advertise a valid output scale to avoid a scale-0 assert (Evgenii Danilin)
+ - Unref the wayland GSource (Evgenii Danilin)
+ - Meson config cleanup (Val Packett)
+ 
+### Packaging
+
+ - Add explicit libdrm dependency
+
 ## 1.4.0
 
 2026-05-22 - Val Packett Release!

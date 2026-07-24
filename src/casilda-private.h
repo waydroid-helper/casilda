@@ -26,6 +26,8 @@
 #pragma once
 
 #include <gtk/gtk.h>
+#include <wlr/backend.h>
+#include <wlr/types/wlr_seat.h>
 
 G_GNUC_INTERNAL
 void casilda_buffer_configure_shm (struct wl_display *wl_display);
@@ -35,3 +37,9 @@ void casilda_buffer_configure_dmabuf (struct wl_display *wl_display);
 
 G_GNUC_INTERNAL
 GdkTexture *casilda_buffer_texture_from_wlr (struct wlr_buffer *buffer, pixman_region32_t *damage, GdkTexture *prev);
+
+G_GNUC_INTERNAL
+void casilda_clipboard_seat_set_selection (GdkClipboard *clipboard, struct wlr_seat *seat);
+
+G_GNUC_INTERNAL
+void casilda_clipboard_set_from_data_source (GdkClipboard *clipboard, struct wlr_data_source *source);

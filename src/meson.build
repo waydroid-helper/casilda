@@ -2,6 +2,7 @@ api_version = '1.0'
 
 casilda_sources = [
   'casilda-buffer.c',
+  'casilda-clipboard.c',
   'casilda-compositor.c',
   'casilda-wayland-source.c',
 ]
@@ -27,6 +28,7 @@ casilda_headers += configure_file(
 
 casilda_deps = [
   gtk4_dep,
+  gio_unix_dep,
   libdrm_dep,
   wlroots_dep,
   xkbcommon,
