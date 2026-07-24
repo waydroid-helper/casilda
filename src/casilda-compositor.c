@@ -1686,6 +1686,31 @@ on_touchpad_gesture_controller_event (GtkEventControllerLegacy   *self,
   return FALSE;
 }
 
+static xkb_mod_mask_t
+gkeyboard_get_xkb_mod_mask (GdkDevice *gkeyboard)
+{
+  GdkModifierType state = gdk_device_get_modifier_state (gkeyboard);
+  guint retval = 0;
+
+  if (state & GDK_SHIFT_MASK)
+    retval |= WLR_MODIFIER_SHIFT;
+  if (state & GDK_LOCK_MASK)
+    retval |= WLR_MODIFIER_CAPS;
+  if (state & GDK_CONTROL_MASK)
+    retval |= WLR_MODIFIER_CTRL;
+  if (state & GDK_ALT_MASK)
+    retval |= WLR_MODIFIER_ALT;
+  if (state & GDK_SUPER_MASK)
+    retval |= WLR_MODIFIER_LOGO;
+  if (state & GDK_HYPER_MASK)
+    retval |= WLR_MODIFIER_MOD2;
+  if (state & GDK_META_MASK)
+    retval |= WLR_MODIFIER_MOD3;
+
+  return retval;
+}
+
+
 static void
 casilda_compositor_seat_key_notify (GtkEventControllerKey    *self,
                                     CasildaCompositorPrivate *priv,
@@ -1693,8 +1718,23 @@ casilda_compositor_seat_key_notify (GtkEventControllerKey    *self,
                                     uint32_t                  state)
 {
   uint32_t time_msec = gtk_event_controller_get_current_event_time (GTK_EVENT_CONTROLLER (self));
+  xkb_mod_mask_t depressed = gkeyboard_get_xkb_mod_mask (priv->gkeyboard);
 
+  /*
+   * NOTE: we do not use GdkDevice:modifiers-state because that changes before we the the mod key press event
+   * and we do not use EventControllerKey::modifiers signal because it changes after the mod key release
+   */
+
+  /* Send key event first */
   wlr_seat_keyboard_notify_key (priv->seat, time_msec, key - 8, state);
+
+
+  /* Update modifiers if necessary after */
+  if (priv->keyboard.modifiers.depressed != depressed)
+    {
+      priv->keyboard.modifiers.depressed = depressed;
+      wlr_seat_keyboard_send_modifiers (priv->seat, &priv->keyboard.modifiers);
+    }
 }
 
 static gboolean
@@ -1709,41 +1749,13 @@ on_key_controller_key_pressed (GtkEventControllerKey        *self,
 }
 
 static void
-on_key_controller_key_released (GtkEventControllerKey       * self,
+on_key_controller_key_released (GtkEventControllerKey        *self,
                                 G_GNUC_UNUSED guint           keyval,
                                 guint                         keycode,
                                 G_GNUC_UNUSED GdkModifierType state,
                                 CasildaCompositorPrivate     *priv)
 {
   casilda_compositor_seat_key_notify (self, priv, keycode, WL_KEYBOARD_KEY_STATE_RELEASED);
-}
-
-static gboolean
-on_key_controller_modifiers (G_GNUC_UNUSED GtkEventControllerKey *self,
-                             GdkModifierType                      state,
-                             CasildaCompositorPrivate            *priv)
-{
-  guint depressed = 0;
-
-  if (state & GDK_SHIFT_MASK)
-    depressed |= WLR_MODIFIER_SHIFT;
-  if (state & GDK_LOCK_MASK)
-    depressed |= WLR_MODIFIER_CAPS;
-  if (state & GDK_CONTROL_MASK)
-    depressed |= WLR_MODIFIER_CTRL;
-  if (state & GDK_ALT_MASK)
-    depressed |= WLR_MODIFIER_ALT;
-  if (state & GDK_SUPER_MASK)
-    depressed |= WLR_MODIFIER_LOGO;
-  if (state & GDK_HYPER_MASK)
-    depressed |= WLR_MODIFIER_MOD2;
-  if (state & GDK_META_MASK)
-    depressed |= WLR_MODIFIER_MOD3;
-
-  priv->keyboard.modifiers.depressed = depressed;
-  wlr_seat_keyboard_notify_modifiers (priv->seat, &priv->keyboard.modifiers);
-
-  return TRUE;
 }
 
 static void
@@ -1861,7 +1873,7 @@ output_handle_bind(G_GNUC_UNUSED struct wl_listener *listener, void *data)
   const struct wlr_output_event_bind *e = data;
   struct wlr_output *o = e->output;
 
-  wl_output_send_geometry(e->resource, 0, 0, o->phys_width, o->phys_height, o->subpixel, o->make, o->model, o->transform);
+  wl_output_send_geometry (e->resource, 0, 0, o->phys_width, o->phys_height, o->subpixel, o->make, o->model, o->transform);
 }
 
 static void
@@ -2085,9 +2097,6 @@ casilda_compositor_keyboard_init (CasildaCompositorPrivate *priv)
                     priv);
   g_signal_connect (priv->key_controller, "key-released",
                     G_CALLBACK (on_key_controller_key_released),
-                    priv);
-  g_signal_connect (priv->key_controller, "modifiers",
-                    G_CALLBACK (on_key_controller_modifiers),
                     priv);
 
   /* This takes ownership */
@@ -2368,6 +2377,7 @@ seat_request_set_selection (struct wl_listener *listener, void *data)
 {
   CasildaCompositorPrivate *priv = wl_container_of (listener, priv, request_set_selection);
   struct wlr_seat_request_set_selection_event *event = data;
+  struct wlr_data_source *a;
 
   wlr_seat_set_selection (priv->seat, event->source, event->serial);
   /* TODO: integrate with Gtk clipboard */
