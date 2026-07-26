@@ -234,6 +234,7 @@ typedef struct
   GtkEventController *key_controller;
   GtkGesture         *click_gesture;
   GdkDevice          *gkeyboard;
+  GdkDevice          *gpointer;
 
   /* Frame Clock state */
   GdkFrameClock                  *frame_clock;
@@ -247,6 +248,7 @@ typedef struct
 
   GdkClipboard *clipboard;
   gulong        clipboard_source;
+  GdkContentProvider *clipboard_provider;
 
   /* Wayland display */
   struct wl_display *wl_display;
@@ -304,7 +306,18 @@ typedef struct
   GdkTexture        *cursor_gdk_texture;
   GdkCursor         *cursor_gdk_cursor;
 
+  /* xdg_foreign */
   struct wlr_xdg_foreign_registry *foreign_registry;
+
+  /* Drag & Drop */
+  GdkDrag            *drag;
+  GtkDropTargetAsync *drop_target;
+  GdkContentProvider *drag_provider;
+
+  struct wl_listener request_start_drag;
+  struct wl_listener on_drag_icon_surface_commit;
+  struct wl_listener on_drag_icon_surface_destroy;
+  GdkTexture        *drag_icon_texture;
 
   /* Event controller state */
   gboolean          scroll_begun;
@@ -501,13 +514,15 @@ debug_snapshot_toplevel_border (GtkSnapshot *snapshot,
 #if ENABLE_TEXTURE_DEBUG
 static gint texture_count = 0;
 
-static void texture_weak_ref_callback (G_GNUC_UNUSED gpointer data, GObject* object)
+static void
+texture_weak_ref_callback (G_GNUC_UNUSED gpointer data, GObject* object)
 {
   texture_count--;
   g_message ("%s object=%p texture_count=%d", __func__, object, texture_count);
 }
 
-static void texture_debug_add_weak (gpointer object)
+static void
+texture_debug_add_weak (gpointer object)
 {
   g_object_weak_ref (G_OBJECT (object), texture_weak_ref_callback, NULL);
   texture_count++;
@@ -898,19 +913,20 @@ casilda_compositor_size_allocate (GtkWidget *widget, int w, int h, G_GNUC_UNUSED
 }
 
 static void
+listener_clear (struct wl_listener *listener)
+{
+  if (listener && listener->notify)
+    {
+      wl_list_remove (&listener->link);
+      memset (listener, 0, sizeof (struct wl_listener));
+    }
+}
+
+static void
 casilda_compositor_cursor_handler_remove (CasildaCompositorPrivate *priv)
 {
-  if (priv->on_cursor_surface_commit.notify)
-    {
-      wl_list_remove (&priv->on_cursor_surface_commit.link);
-      memset (&priv->on_cursor_surface_commit, 0, sizeof (struct wl_listener));
-    }
-
-  if (priv->on_cursor_surface_destroy.notify)
-    {
-      wl_list_remove (&priv->on_cursor_surface_destroy.link);
-      memset (&priv->on_cursor_surface_destroy, 0, sizeof (struct wl_listener));
-    }
+  listener_clear (&priv->on_cursor_surface_commit);
+  listener_clear (&priv->on_cursor_surface_destroy);
 }
 
 static void
@@ -928,6 +944,14 @@ casilda_compositor_reset_pointer_mode (CasildaCompositorPrivate *priv)
 {
   priv->pointer_mode = CASILDA_POINTER_MODE_FOWARD;
   priv->grabbed_toplevel = NULL;
+}
+
+static void
+casilda_compositor_reset_drag_icon (CasildaCompositorPrivate *priv)
+{
+  g_clear_object (&priv->drag_icon_texture);
+  listener_clear (&priv->on_drag_icon_surface_commit);
+  listener_clear (&priv->on_drag_icon_surface_destroy);
 }
 
 static CasildaCompositorToplevel *
@@ -1256,8 +1280,20 @@ casilda_compositor_handle_pointer_resize_toplevel (CasildaCompositorPrivate *pri
 }
 
 static void
-casilda_compositor_handle_pointer_motion (CasildaCompositorPrivate *priv)
+casilda_compositor_handle_pointer_motion (CasildaCompositorPrivate *priv, gdouble x, gdouble y)
 {
+  gint x_offset, y_offset;
+
+  casilda_compositor_get_scroll_offset (priv, &x_offset, &y_offset);
+
+  /* Clamp pointer to widget coordinates */
+  x = CLAMP (x, 0, gtk_widget_get_width (priv->self));
+  y = CLAMP (y, 0, gtk_widget_get_height (priv->self));
+
+  /* Add scrollable offset */
+  priv->pointer_x = x + x_offset;
+  priv->pointer_y = y + y_offset;
+
   if (priv->grabbed_toplevel && priv->pointer_mode == CASILDA_POINTER_MODE_MOVE)
     {
       /* Unmaximize maximized windows on move */
@@ -1316,13 +1352,7 @@ on_motion_controller_enter (G_GNUC_UNUSED GtkEventControllerMotion *self,
                             gdouble                                 y,
                             CasildaCompositorPrivate               *priv)
 {
-  gint x_offset, y_offset;
-
-  casilda_compositor_get_scroll_offset (priv, &x_offset, &y_offset);
-
-  priv->pointer_x = x + x_offset;
-  priv->pointer_y = y + y_offset;
-  casilda_compositor_handle_pointer_motion (priv);
+  casilda_compositor_handle_pointer_motion (priv, x, y);
   wlr_seat_pointer_notify_frame (priv->seat);
 }
 
@@ -1339,19 +1369,7 @@ on_motion_controller_motion (G_GNUC_UNUSED GtkEventControllerMotion *self,
                              gdouble                                 y,
                              CasildaCompositorPrivate               *priv)
 {
-  gint x_offset, y_offset;
-
-  casilda_compositor_get_scroll_offset (priv, &x_offset, &y_offset);
-
-  /* Clamp pointer to widget coordinates */
-  x = CLAMP (x, 0, gtk_widget_get_width (priv->self));
-  y = CLAMP (y, 0, gtk_widget_get_height (priv->self));
-
-  /* Add scrollable offset */
-  priv->pointer_x = x + x_offset;
-  priv->pointer_y = y + y_offset;
-
-  casilda_compositor_handle_pointer_motion (priv);
+  casilda_compositor_handle_pointer_motion (priv, x, y);
   wlr_seat_pointer_notify_frame (priv->seat);
 }
 
@@ -1489,8 +1507,7 @@ casilda_compositor_focus_toplevel (CasildaCompositorToplevel *toplevel,
 }
 
 static void
-casilda_compositor_seat_pointer_notify (GtkGestureClick             *self,
-                                        CasildaCompositorPrivate    *priv,
+casilda_compositor_seat_pointer_notify (CasildaCompositorPrivate    *priv,
                                         gint                         button,
                                         enum wl_pointer_button_state state)
 {
@@ -1498,8 +1515,6 @@ casilda_compositor_seat_pointer_notify (GtkGestureClick             *self,
   struct wlr_surface *surface = NULL;
   CasildaCompositorToplevel *toplevel;
   double sx, sy;
-
-  button = gtk_gesture_single_get_current_button (GTK_GESTURE_SINGLE (self));
 
   if (button == 1)
     {
@@ -1519,7 +1534,7 @@ casilda_compositor_seat_pointer_notify (GtkGestureClick             *self,
       return;
     }
 
-  time_msec = gtk_event_controller_get_current_event_time (GTK_EVENT_CONTROLLER (self));
+  time_msec = gtk_event_controller_get_current_event_time (GTK_EVENT_CONTROLLER (priv->click_gesture));
 
   wlr_seat_pointer_notify_button (priv->seat, time_msec, wl_button, state);
   wlr_seat_pointer_notify_frame (priv->seat);
@@ -1533,7 +1548,7 @@ casilda_compositor_seat_pointer_notify (GtkGestureClick             *self,
 }
 
 static void
-on_click_gesture_pressed (GtkGestureClick          *self,
+on_click_gesture_pressed (G_GNUC_UNUSED GtkGestureClick *self,
                           G_GNUC_UNUSED gint        n_press,
                           G_GNUC_UNUSED gdouble     x,
                           G_GNUC_UNUSED gdouble     y,
@@ -1542,12 +1557,11 @@ on_click_gesture_pressed (GtkGestureClick          *self,
   gint button = gtk_gesture_single_get_current_button (GTK_GESTURE_SINGLE (self));
 
   gtk_widget_grab_focus (priv->self);
-
-  casilda_compositor_seat_pointer_notify (self, priv, button, WL_POINTER_BUTTON_STATE_PRESSED);
+  casilda_compositor_seat_pointer_notify (priv, button, WL_POINTER_BUTTON_STATE_PRESSED);
 }
 
 static void
-on_click_gesture_released (GtkGestureClick          *self,
+on_click_gesture_released (G_GNUC_UNUSED GtkGestureClick *self,
                            G_GNUC_UNUSED gint        n_press,
                            G_GNUC_UNUSED gdouble     x,
                            G_GNUC_UNUSED gdouble     y,
@@ -1555,7 +1569,7 @@ on_click_gesture_released (GtkGestureClick          *self,
 {
   gint button = gtk_gesture_single_get_current_button (GTK_GESTURE_SINGLE (self));
 
-  casilda_compositor_seat_pointer_notify (self, priv, button, WL_POINTER_BUTTON_STATE_RELEASED);
+  casilda_compositor_seat_pointer_notify (priv, button, WL_POINTER_BUTTON_STATE_RELEASED);
 }
 
 static void
@@ -2093,6 +2107,7 @@ casilda_compositor_keyboard_init (CasildaCompositorPrivate *priv)
   gdisplay = gtk_widget_get_display (priv->self);
   gseat = gdk_display_get_default_seat (gdisplay);
   priv->gkeyboard = g_object_ref (gdk_seat_get_keyboard (gseat));
+  priv->gpointer = g_object_ref (gdk_seat_get_pointer (gseat));
 
   /* layout-names and active-layout-index notification */
   g_signal_connect_object (priv->gkeyboard, "notify", G_CALLBACK (on_gdk_keyboard_notify), priv->self, G_CONNECT_DEFAULT);
@@ -2120,6 +2135,114 @@ casilda_compositor_init (CasildaCompositor *compositor)
   gtk_widget_set_focusable (widget, TRUE);
 }
 
+static gboolean
+on_drop_target_accept (G_GNUC_UNUSED GtkDropTargetAsync       *target,
+                       G_GNUC_UNUSED GdkDrop                  *drop,
+                       G_GNUC_UNUSED CasildaCompositorPrivate *priv)
+{
+  /* Always accept drags, we need to forward events to clients */
+  return TRUE;
+}
+
+static gboolean
+on_drop_target_drop (G_GNUC_UNUSED GtkDropTargetAsync *target,
+                     GdkDrop                          *drop,
+                     G_GNUC_UNUSED double              x,
+                     G_GNUC_UNUSED double              y,
+                     CasildaCompositorPrivate         *priv)
+{
+  GdkDragAction action = GDK_ACTION_NONE;
+
+  if (priv->seat->drag_source)
+    action = casilda_data_source_action_from_wl (priv->seat->drag_source->current_dnd_action);
+
+  if (priv->drag)
+    {
+      gdk_drop_finish (drop, action);
+    }
+  else
+    {
+      /* Set action for CasildaDataSource to finish drag after finishing reading data from drop */
+      g_object_set_data (G_OBJECT (drop), "dnd-action", GUINT_TO_POINTER (action));
+
+      /* The real button release was consumed by Gtk so we need to fake a button release event */
+      casilda_compositor_handle_pointer_motion (priv, x, y);
+      casilda_compositor_seat_pointer_notify (priv, 1, WL_POINTER_BUTTON_STATE_RELEASED);
+    }
+
+  return action != GDK_ACTION_NONE;
+}
+
+static GdkDragAction
+on_drop_target_drag_enter (G_GNUC_UNUSED GtkDropTargetAsync *target,
+                           GdkDrop                          *drop,
+                           gdouble                           x,
+                           gdouble                           y,
+                           CasildaCompositorPrivate         *priv)
+{
+  /* Start wlroots drag when drop comes from the host */
+  if (!priv->drag && priv->toplevels)
+    {
+      /* We use the first toplevel as the source of the drag */
+      CasildaCompositorToplevel *toplevel = priv->toplevels->data;
+      struct wl_client *client = wl_resource_get_client (toplevel->xdg_toplevel->resource);
+      struct wlr_seat_client *seat_client = wlr_seat_client_for_wl_client (priv->seat, client);
+      struct wlr_data_source *data_source = casilda_data_source_new (G_OBJECT (drop));
+      struct wlr_drag *drag = wlr_drag_create (seat_client, data_source, NULL);
+      uint32_t serial;
+
+      if (!drag)
+        {
+          wlr_data_source_destroy (data_source);
+          return GDK_ACTION_NONE;
+        }
+
+      /* Fake button press for wlroots to use as the DnD start */
+      wlr_seat_pointer_notify_enter (priv->seat, toplevel->xdg_toplevel->base->surface, -16, -16);
+      serial = wlr_seat_pointer_notify_button (priv->seat,
+                                               gtk_event_controller_get_current_event_time (GTK_EVENT_CONTROLLER (target)),
+                                               BTN_LEFT,
+                                               WL_POINTER_BUTTON_STATE_PRESSED);
+      /* Use serial from button press */
+      wlr_seat_start_pointer_drag (priv->seat, drag, serial);
+    }
+
+  casilda_compositor_handle_pointer_motion (priv, x, y);
+
+  if (priv->seat->drag_source)
+    return casilda_data_source_action_from_wl (priv->seat->drag_source->current_dnd_action);
+
+  return GDK_ACTION_NONE;
+}
+
+static GdkDragAction
+on_drop_target_drag_leave (G_GNUC_UNUSED GtkDropTargetAsync *target,
+                           G_GNUC_UNUSED GdkDrop            *drop,
+                           CasildaCompositorPrivate         *priv)
+{
+  if (!priv->drag && priv->seat->drag_source)
+    wlr_data_source_destroy (priv->seat->drag_source);
+  else
+    wlr_seat_pointer_clear_focus (priv->seat);
+
+  return GDK_ACTION_NONE;
+}
+
+static GdkDragAction
+on_drop_target_drag_motion (G_GNUC_UNUSED GtkDropTargetAsync *target,
+                            G_GNUC_UNUSED GdkDrop            *drop,
+                            gdouble                           x,
+                            gdouble                           y,
+                            CasildaCompositorPrivate         *priv)
+{
+  casilda_compositor_handle_pointer_motion (priv, x, y);
+
+  if (priv->seat->drag_source)
+    return casilda_data_source_action_from_wl (priv->seat->drag_source->current_dnd_action);
+
+  return GDK_ACTION_NONE;
+}
+
 static void
 casilda_compositor_constructed (GObject *object)
 {
@@ -2140,8 +2263,17 @@ casilda_compositor_constructed (GObject *object)
   casilda_compositor_output_init (priv);
   casilda_pointer_mode_init (priv);
   casilda_compositor_keyboard_init (priv);
-
   casilda_compositor_reset_pointer_mode (priv);
+
+  /* Setup Drop target to track events during a DnD operation */
+  GtkDropTargetAsync *drop_target = gtk_drop_target_async_new (NULL, GDK_ACTION_COPY|GDK_ACTION_MOVE|GDK_ACTION_LINK|GDK_ACTION_ASK);
+  g_signal_connect (drop_target, "accept", G_CALLBACK (on_drop_target_accept), priv);
+  g_signal_connect (drop_target, "drop", G_CALLBACK (on_drop_target_drop), priv);
+  g_signal_connect (drop_target, "drag-enter", G_CALLBACK (on_drop_target_drag_enter), priv);
+  g_signal_connect (drop_target, "drag-leave", G_CALLBACK (on_drop_target_drag_leave), priv);
+  g_signal_connect (drop_target, "drag-motion", G_CALLBACK (on_drop_target_drag_motion), priv);
+  gtk_widget_add_controller (GTK_WIDGET (object), GTK_EVENT_CONTROLLER (drop_target));
+  g_set_object (&priv->drop_target, drop_target);
 
   priv->wl_source = casilda_wayland_source_new (priv->wl_display);
   g_source_attach (priv->wl_source, NULL);
@@ -2167,6 +2299,12 @@ casilda_compositor_dispose (GObject *object)
   g_clear_object (&priv->adjustment[GTK_ORIENTATION_HORIZONTAL]);
   g_clear_object (&priv->adjustment[GTK_ORIENTATION_VERTICAL]);
   g_clear_object (&priv->gkeyboard);
+  g_clear_object (&priv->gpointer);
+  g_clear_object (&priv->drag_icon_texture);
+  g_clear_object (&priv->drop_target);
+  g_clear_object (&priv->drag);
+  g_clear_object (&priv->clipboard_provider);
+  g_clear_object (&priv->drag_provider);
 
   casilda_compositor_reset_cursor (priv);
 
@@ -2187,10 +2325,12 @@ casilda_compositor_finalize (GObject *object)
   wl_list_remove (&priv->request_activate.link);
   wl_list_remove (&priv->request_set_selection.link);
   wl_list_remove (&priv->request_set_shape.link);
+  wl_list_remove (&priv->request_start_drag.link);
 
   wl_list_remove (&priv->on_request_cursor.link);
 
   casilda_compositor_cursor_handler_remove (priv);
+  casilda_compositor_reset_drag_icon (priv);
 
   g_clear_pointer (&priv->toplevel_state, g_hash_table_destroy);
   g_clear_pointer (&priv->socket, g_free);
@@ -2238,14 +2378,12 @@ compositor_set_adjustment (CasildaCompositor *compositor, GtkOrientation orienta
 }
 
 static void
-casilda_compositor_set_property (GObject      *object,
-                                 guint         prop_id,
-                                 const GValue *value,
-                                 GParamSpec   *pspec)
+casilda_compositor_set_property (GObject *object, guint prop_id, const GValue *value, GParamSpec *pspec)
 {
-  CasildaCompositorPrivate *priv = GET_PRIVATE (object);
+  CasildaCompositorPrivate *priv;
 
   g_return_if_fail (CASILDA_IS_COMPOSITOR (object));
+  priv = GET_PRIVATE (object);
 
   switch (prop_id)
     {
@@ -2270,10 +2408,7 @@ casilda_compositor_set_property (GObject      *object,
 }
 
 static void
-casilda_compositor_get_property (GObject    *object,
-                                 guint       prop_id,
-                                 GValue     *value,
-                                 GParamSpec *pspec)
+casilda_compositor_get_property (GObject *object, guint prop_id, GValue *value, GParamSpec *pspec)
 {
   CasildaCompositorPrivate *priv;
 
@@ -2302,8 +2437,7 @@ casilda_compositor_get_property (GObject    *object,
 }
 
 static void
-on_casilda_compositor_frame_clock_update (G_GNUC_UNUSED GdkFrameClock *self,
-                                          CasildaCompositorPrivate    *priv)
+on_casilda_compositor_frame_clock_update (G_GNUC_UNUSED GdkFrameClock *self, CasildaCompositorPrivate *priv)
 {
   wlr_output_send_frame (&priv->output);
 }
@@ -2311,7 +2445,8 @@ on_casilda_compositor_frame_clock_update (G_GNUC_UNUSED GdkFrameClock *self,
 static void
 on_casilda_compositor_clipboard_changed (G_GNUC_UNUSED GObject *obj, CasildaCompositorPrivate *priv)
 {
-  casilda_clipboard_seat_set_selection (priv->clipboard, priv->seat);
+  struct wlr_data_source *source = casilda_data_source_new (G_OBJECT (priv->clipboard));
+  wlr_seat_set_selection (priv->seat, source, wl_display_next_serial (priv->seat->display));
 }
 
 static void
@@ -2359,6 +2494,16 @@ casilda_compositor_unrealize (GtkWidget *widget)
 }
 
 static void
+casilda_compositor_state_flags_changed (GtkWidget *widget, GtkStateFlags previous_state_flags)
+{
+  GTK_WIDGET_CLASS (casilda_compositor_parent_class)->state_flags_changed (widget, previous_state_flags);
+
+  /* Disable Drop state as user feedback will be provided by the embedded client */
+  if (gtk_widget_get_state_flags (widget) & GTK_STATE_FLAG_DROP_ACTIVE)
+    gtk_widget_unset_state_flags (widget, GTK_STATE_FLAG_DROP_ACTIVE);
+}
+
+static void
 casilda_compositor_class_init (CasildaCompositorClass *klass)
 {
   GObjectClass *object_class = G_OBJECT_CLASS (klass);
@@ -2374,6 +2519,7 @@ casilda_compositor_class_init (CasildaCompositorClass *klass)
   widget_class->size_allocate = casilda_compositor_size_allocate;
   widget_class->realize = casilda_compositor_realize;
   widget_class->unrealize = casilda_compositor_unrealize;
+  widget_class->state_flags_changed = casilda_compositor_state_flags_changed;
 
   /* GtkScrollable implementation */
   g_object_class_override_property (object_class, PROP_HADJUSTMENT,    "hadjustment");
@@ -2409,7 +2555,130 @@ seat_request_set_selection (struct wl_listener *listener, void *data)
   wlr_seat_set_selection (priv->seat, event->source, event->serial);
 
   /* Integrate with Gtk clipboard */
-  casilda_clipboard_set_from_data_source (priv->clipboard, event->source);
+  g_set_object (&priv->clipboard_provider, casilda_content_provider_new (event->source));
+
+  g_signal_handlers_block_by_func (priv->clipboard, on_casilda_compositor_clipboard_changed, priv);
+  gdk_clipboard_set_content (priv->clipboard, priv->clipboard_provider);
+  g_signal_handlers_unblock_by_func (priv->clipboard, on_casilda_compositor_clipboard_changed, priv);
+}
+
+static void
+drag_icon_handle_surface_commit (struct wl_listener *listener, void *data)
+{
+  CasildaCompositorPrivate *priv = wl_container_of (listener, priv, on_drag_icon_surface_commit);
+  struct wlr_surface *surface = data;
+  struct wlr_buffer *buffer = surface->current.buffer;
+
+  if (!buffer)
+    {
+      g_debug ("Drag icon surface committed without buffer");
+      return;
+    }
+
+  g_autoptr(GdkTexture) tex = casilda_buffer_texture_from_wlr (buffer, NULL, NULL);
+
+  if (!tex)
+    {
+      g_warning ("Failed to import drag icon texture");
+      return;
+    }
+
+  texture_debug_add_weak (tex);
+
+  g_set_object (&priv->drag_icon_texture, tex);
+
+  /* Set drag icon */
+  gtk_drag_icon_set_from_paintable (priv->drag,
+                                    GDK_PAINTABLE (priv->drag_icon_texture),
+                                    -surface->current.dx,
+                                    -surface->current.dy);
+}
+
+static void
+drag_icon_handle_surface_destroy (struct wl_listener *listener, G_GNUC_UNUSED void *data)
+{
+  CasildaCompositorPrivate *priv = wl_container_of (listener, priv, on_drag_icon_surface_destroy);
+  casilda_compositor_reset_drag_icon (priv);
+}
+
+static void casilda_compositor_drag_end (CasildaCompositorPrivate *priv, gboolean success);
+
+static void
+on_drag_dnd_finished (G_GNUC_UNUSED GdkDrag *drag, CasildaCompositorPrivate *priv)
+{
+  casilda_compositor_drag_end (priv, TRUE);
+}
+
+static void
+on_drag_cancel (G_GNUC_UNUSED GdkDrag *drag, G_GNUC_UNUSED GdkDragCancelReason reason, CasildaCompositorPrivate *priv)
+{
+  casilda_compositor_drag_end (priv, FALSE);
+}
+
+static void
+casilda_compositor_drag_end (CasildaCompositorPrivate *priv, gboolean success)
+{
+  gtk_drop_target_async_set_formats (priv->drop_target, NULL);
+
+  g_signal_handlers_disconnect_by_func (priv->drag, on_drag_dnd_finished, priv);
+  g_signal_handlers_disconnect_by_func (priv->drag, on_drag_cancel, priv);
+
+  gdk_drag_drop_done (priv->drag, success);
+  g_clear_object (&priv->drag);
+
+  casilda_compositor_seat_pointer_notify (priv, 1, WL_POINTER_BUTTON_STATE_RELEASED);
+
+  wlr_seat_pointer_clear_focus (priv->seat);
+}
+
+static void
+seat_request_start_drag (struct wl_listener *listener, void *data)
+{
+  CasildaCompositorPrivate *priv = wl_container_of (listener, priv, request_start_drag);
+  struct wlr_seat_request_start_drag_event *event = data;
+  struct wlr_drag *drag = event->drag;
+
+  if (!wlr_seat_validate_pointer_grab_serial (priv->seat, event->origin, event->serial))
+    {
+      wlr_data_source_destroy (drag->source);
+      return;
+    }
+
+  /* Hook up wlr drag */
+  wlr_seat_start_pointer_drag (priv->seat, drag, event->serial);
+
+  /* Create content provider for drag source */
+  g_set_object (&priv->drag_provider, casilda_content_provider_new (drag->source));
+
+  GdkDragAction actions = casilda_data_source_action_from_wl (priv->seat->drag_source->actions);
+  g_autoptr (GdkContentFormats) formats = gdk_content_provider_ref_formats (priv->drag_provider);
+
+  /* Update drop target */
+  gtk_drop_target_async_set_formats (priv->drop_target, formats);
+  gtk_drop_target_async_set_actions (priv->drop_target, actions);
+
+  /* Create new Gdk drag with provider and actions */
+  priv->drag = gdk_drag_begin (gtk_native_get_surface (gtk_widget_get_native (priv->self)),
+                               priv->gpointer,
+                               priv->drag_provider,
+                               actions,
+                               priv->pointer_x,
+                               priv->pointer_y);
+
+  g_signal_connect (priv->drag, "dnd-finished", G_CALLBACK (on_drag_dnd_finished), priv);
+  g_signal_connect (priv->drag, "cancel", G_CALLBACK (on_drag_cancel), priv);
+
+  if (drag->icon)
+    {
+      struct wlr_surface *surface = drag->icon->surface;
+
+      /* Update drag icon once the surface has been committed */
+      priv->on_drag_icon_surface_commit.notify = drag_icon_handle_surface_commit;
+      wl_signal_add (&surface->events.commit, &priv->on_drag_icon_surface_commit);
+
+      priv->on_drag_icon_surface_destroy.notify = drag_icon_handle_surface_destroy;
+      wl_signal_add (&surface->events.destroy, &priv->on_drag_icon_surface_destroy);
+    }
 }
 
 static void
@@ -3038,6 +3307,9 @@ casilda_compositor_wlr_init (CasildaCompositorPrivate *priv)
   priv->seat = wlr_seat_create (priv->wl_display, "seat0");
   priv->request_set_selection.notify = seat_request_set_selection;
   wl_signal_add (&priv->seat->events.request_set_selection, &priv->request_set_selection);
+
+  priv->request_start_drag.notify = seat_request_start_drag;
+  wl_signal_add (&priv->seat->events.request_start_drag, &priv->request_start_drag);
 
   wlr_seat_set_capabilities (priv->seat, WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD);
 

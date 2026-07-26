@@ -2,8 +2,9 @@ api_version = '1.0'
 
 casilda_sources = [
   'casilda-buffer.c',
-  'casilda-clipboard.c',
   'casilda-compositor.c',
+  'casilda-content-provider.c',
+  'casilda-data-source.c',
   'casilda-wayland-source.c',
 ]
 

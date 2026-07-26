@@ -1,6 +1,6 @@
 project('casilda','c',
   version: '1.5.0',
-  meson_version: '>= 1.1.0',
+  meson_version: '>= 1.8.0',
   default_options: [
     'warning_level=2',
     'werror=false',

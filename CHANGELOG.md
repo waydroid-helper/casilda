@@ -9,7 +9,8 @@ development releases.
 
 ## 1.5.0 Unreleased
 
- - Add clipboard support
+ - Add DnD and clipboard support
+ - Add support xdg_foreign protocol
  - Fix modifiers in pointer button press events
  - Add keyboard Caps/Num/Scroll Lock support
  - Fix popup of popup crash
@@ -24,6 +25,11 @@ development releases.
 ### Packaging
 
  - Add explicit libdrm dependency
+ - Bump meson dependency to version 1.8.0
+
+### Issues
+
+ - #20 "SIGSEGV in server_request_acvtivate"
 
 ## 1.4.0
 
