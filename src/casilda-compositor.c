@@ -187,6 +187,9 @@
 #include <wlr/types/wlr_xdg_activation_v1.h>
 #include <wlr/types/wlr_cursor_shape_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
+#include <wlr/types/wlr_xdg_foreign_registry.h>
+#include <wlr/types/wlr_xdg_foreign_v1.h>
+#include <wlr/types/wlr_xdg_foreign_v2.h>
 #include <wlr/types/wlr_viewporter.h>
 #include <wlr/types/wlr_fractional_scale_v1.h>
 #include <xkbcommon/xkbcommon.h>
@@ -300,6 +303,8 @@ typedef struct
   gint               hotspot_y;
   GdkTexture        *cursor_gdk_texture;
   GdkCursor         *cursor_gdk_cursor;
+
+  struct wlr_xdg_foreign_registry *foreign_registry;
 
   /* Event controller state */
   gboolean          scroll_begun;
@@ -3025,6 +3030,11 @@ casilda_compositor_wlr_init (CasildaCompositorPrivate *priv)
   wl_signal_add (&priv->seat->events.request_set_selection, &priv->request_set_selection);
 
   wlr_seat_set_capabilities (priv->seat, WL_SEAT_CAPABILITY_POINTER | WL_SEAT_CAPABILITY_KEYBOARD);
+
+  /* xdg_foreign */
+  priv->foreign_registry = wlr_xdg_foreign_registry_create(priv->wl_display);
+  wlr_xdg_foreign_v1_create(priv->wl_display, priv->foreign_registry);
+  wlr_xdg_foreign_v2_create(priv->wl_display, priv->foreign_registry);
 
   if (!priv->socket)
     return;
