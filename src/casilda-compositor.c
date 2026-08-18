@@ -2952,26 +2952,36 @@ server_new_xdg_popup (G_GNUC_UNUSED struct wl_listener *listener, void *data)
   casilda_compositor_queue_draw (popup->priv);
 }
 
-static void
-server_request_activate (struct wl_listener *listener, void *data)
+static CasildaCompositorToplevel *
+casilda_compositor_get_toplevel_from_xdg (CasildaCompositorPrivate *priv, struct wlr_xdg_toplevel *xdg_toplevel)
 {
-  CasildaCompositorPrivate *priv = wl_container_of (listener, priv, request_activate);
-  struct wlr_xdg_activation_v1_request_activate_event *event = data;
-  struct wlr_xdg_toplevel *xdg_toplevel =
-    wlr_xdg_toplevel_try_from_wlr_surface (event->surface);
-
   if (!xdg_toplevel)
-    return;
+    return NULL;
 
   for (GList *l = priv->toplevels; l; l = g_list_next (l))
     {
       CasildaCompositorToplevel *toplevel = l->data;
 
-      if (toplevel->xdg_toplevel != xdg_toplevel)
-        continue;
-
-      casilda_compositor_focus_toplevel (toplevel, xdg_toplevel->base->surface);
+      if (toplevel->xdg_toplevel == xdg_toplevel)
+        return toplevel;
     }
+
+  return NULL;
+}
+
+
+static void
+server_request_activate (struct wl_listener *listener, void *data)
+{
+  CasildaCompositorPrivate *priv = wl_container_of (listener, priv, request_activate);
+  struct wlr_xdg_activation_v1_request_activate_event *event = data;
+  struct wlr_xdg_toplevel *xdg_toplevel = wlr_xdg_toplevel_try_from_wlr_surface (event->surface);
+  CasildaCompositorToplevel *toplevel;
+
+  toplevel = casilda_compositor_get_toplevel_from_xdg (priv, xdg_toplevel);
+
+  if (toplevel)
+    casilda_compositor_focus_toplevel (toplevel, xdg_toplevel->base->surface);
 }
 
 
