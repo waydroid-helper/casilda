@@ -7,7 +7,7 @@ packaging changes like new dependencies or build system changes.
 Casilda used even/odd minor numbers to differentiate between stable and
 development releases.
 
-## 1.5.0 Unreleased
+## 1.6.0 Drag & Drop Release!
 
  - Add DnD and clipboard support
  - Add support xdg_foreign protocol
