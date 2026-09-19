@@ -13,7 +13,7 @@ gnome = import('gnome')
 
 version_split = meson.project_version().split('.')
 
-gtk4_dep = dependency('gtk4', version: '>= 4.22.2')
+gtk4_dep = dependency('gtk4', version: '>= 4.24.0')
 gio_unix_dep = dependency('gio-unix-2.0')
 libdrm_dep = dependency('libdrm')
 pixman_dep = dependency('pixman-1', version: '>=0.42.0')

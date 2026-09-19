@@ -282,7 +282,6 @@ typedef struct
 
   /* Widget logical coordinates in root surface */
   GdkSurface *root_surface;
-  gdouble surface_origin_x, surface_origin_y;
   gdouble scale;
 
   /* Toplevel resize state */
@@ -548,9 +547,7 @@ static void
 snapshot_surfaces (struct wlr_surface *surface, int sx, int sy, void *data)
 {
   SnapshotData *sdata = data;
-  CasildaCompositorPrivate *priv = sdata->priv;
   GdkTexture *texture = surface->data;
-  gfloat scale = priv->scale;
 
   if (!texture)
     {
@@ -568,13 +565,6 @@ snapshot_surfaces (struct wlr_surface *surface, int sx, int sy, void *data)
   /* Calculate subsurface origin with parent surface coordinates and scroll offset */
   gfloat x = (sdata->parent_x + sx) - sdata->scroll_offset_x;
   gfloat y = (sdata->parent_y + sy) - sdata->scroll_offset_y;
-
-  /* Snap logical coordinates to device pixel grid */
-  if (scale > 1.0)
-    {
-      x = floorf ((x + priv->surface_origin_x) * scale) / scale - priv->surface_origin_x;
-      y = floorf ((y + priv->surface_origin_y) * scale) / scale - priv->surface_origin_y;
-    }
 
   gtk_snapshot_translate (sdata->snapshot, &GRAPHENE_POINT_INIT (x, y));
 
@@ -762,14 +752,12 @@ on_root_surface_notify (GObject *object, G_GNUC_UNUSED GParamSpec *spec, GtkWidg
   /* Update scale */
   for (GList *l = priv->toplevels; l; l = g_list_next (l))
     casilda_compositor_toplevel_notify_scale (priv, l->data);
-
 }
 
 static void
 casilda_compositor_update_native_data (CasildaCompositorPrivate *priv)
 {
   GtkRoot *root = gtk_widget_get_root (priv->self);
-  graphene_point_t out_point;
   GdkSurface *surface;
 
   if (!root)
@@ -789,16 +777,6 @@ casilda_compositor_update_native_data (CasildaCompositorPrivate *priv)
 
   /* Get scale */
   priv->scale = gdk_surface_get_scale (surface);
-
-  /* Get native surface transform */
-  gtk_native_get_surface_transform (GTK_NATIVE (root), &priv->surface_origin_x, &priv->surface_origin_y);
-
-  /* Add widget offset */
-  if (gtk_widget_compute_point (priv->self, GTK_WIDGET (root), &GRAPHENE_POINT_INIT (0, 0), &out_point))
-    {
-      priv->surface_origin_x += out_point.x;
-      priv->surface_origin_y += out_point.y;
-    }
 }
 
 static void
@@ -811,6 +789,9 @@ casilda_compositor_snapshot (GtkWidget *widget, GtkSnapshot *snapshot)
 
   /* Get scrollable offset */
   casilda_compositor_get_scroll_offset (priv, &data.scroll_offset_x, &data.scroll_offset_y);
+
+  /* Snap logical coordinates to device pixel grid */
+  gtk_snapshot_set_snap (snapshot, GSK_RECT_SNAP_ROUND);
 
   /* Iterate all toplevels */
   for (GList *l = g_list_last (priv->toplevels); l; l = g_list_previous (l))

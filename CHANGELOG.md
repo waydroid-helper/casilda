@@ -21,11 +21,13 @@ development releases.
  - Advertise a valid output scale to avoid a scale-0 assert (Evgenii Danilin)
  - Unref the wayland GSource (Evgenii Danilin)
  - Meson config cleanup (Val Packett)
- 
+ - Use gtk api for snapping to device pixel grid
+
 ### Packaging
 
  - Add explicit libdrm dependency
  - Bump meson dependency to version 1.8.0
+ - Bump Gtk dependency to version 4.24.0
 
 ### Issues
 
