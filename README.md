@@ -16,9 +16,18 @@ version 2.1 only (LGPL) as described in the COPYING file.
 
 ## Source code
 
-Source code lives on GNOME gitlab [here](https://gitlab.gnome.org/jpu/casilda)
+[Waydroid Helper maintains this fork](https://github.com/waydroid-helper/casilda)
+for its embedded Android window. It is based on
+[upstream Casilda 1.6.0](https://gitlab.gnome.org/jpu/casilda/-/tree/1.6.0)
+(`47073ac41f7856efc88e3ddbd0bd5b65eebaa7fb`). The fork handles surface
+viewports, keyboard focus and clipboard selection, monitor refresh rates, and
+DMA-BUF presentation for Waydroid.
 
-`git clone https://gitlab.gnome.org/jpu/casilda.git`
+```sh
+git clone https://github.com/waydroid-helper/casilda.git
+cd casilda
+git remote add upstream https://gitlab.gnome.org/jpu/casilda.git
+```
 
 ## Dependencies
 
@@ -64,8 +73,10 @@ Casilda uses gi-docgen to generate it's API reference documentation and is [avai
 
 ## Contributing
 
-If you are interested in contributing you can open an issue [here](https://gitlab.gnome.org/jpu/casilda/-/issues)
-and/or a merge request [here](https://gitlab.gnome.org/jpu/casilda/-/merge_requests)
+For Waydroid-specific changes, open an [issue](https://github.com/waydroid-helper/casilda/issues)
+or a [pull request](https://github.com/waydroid-helper/casilda/pulls) in this fork.
+For upstream Casilda, use the [GNOME GitLab issue tracker](https://gitlab.gnome.org/jpu/casilda/-/issues)
+and [merge requests](https://gitlab.gnome.org/jpu/casilda/-/merge_requests).
 
 ## Contact
 
