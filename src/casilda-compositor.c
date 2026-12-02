@@ -609,7 +609,24 @@ snapshot_surfaces (struct wlr_surface *surface, int sx, int sy, void *data)
       gtk_snapshot_translate (sdata->snapshot, &GRAPHENE_POINT_INIT (-w, 0));
     }
 
-  gdk_paintable_snapshot (GDK_PAINTABLE (texture), sdata->snapshot, w, h);
+  /* Waydroid stretches a one-pixel SHM backdrop beneath its DMA-BUF.
+   * Keep solid pixels as colors so GSK can recognize texture-over-black.
+   * Other buffers, including one-pixel GPU textures, stay on the native
+   * texture path. This never downloads pixels from the GPU. */
+  if (GDK_IS_MEMORY_TEXTURE (texture) &&
+      gdk_texture_get_width (texture) == 1 && gdk_texture_get_height (texture) == 1)
+    {
+      g_autoptr (GdkTextureDownloader) downloader = gdk_texture_downloader_new (texture);
+      float pixel[4];
+
+      gdk_texture_downloader_set_format (downloader, GDK_MEMORY_R32G32B32A32_FLOAT);
+      gdk_texture_downloader_set_color_state (downloader, gdk_color_state_get_srgb ());
+      gdk_texture_downloader_download_into (downloader, (guchar *) pixel, sizeof pixel);
+      gtk_snapshot_append_color (sdata->snapshot, &(GdkRGBA) {pixel[0], pixel[1], pixel[2], pixel[3]},
+                                 &GRAPHENE_RECT_INIT (0, 0, w, h));
+    }
+  else
+    gdk_paintable_snapshot (GDK_PAINTABLE (texture), sdata->snapshot, w, h);
   gtk_snapshot_pop (sdata->snapshot);
 
   gtk_snapshot_restore (sdata->snapshot);

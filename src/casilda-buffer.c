@@ -200,29 +200,30 @@ casilda_buffer_configure_shm (struct wl_display *wl_display)
 
 #ifdef ENABLE_DMABUF
 
-typedef struct {
-  int n_planes;
-  int fd[WLR_DMABUF_MAX_PLANES];
-} PlaneFileDescriptors;
+static gboolean
+release_guest_buffer (gpointer buffer)
+{
+  wlr_buffer_unlock (buffer);
+  return G_SOURCE_REMOVE;
+}
 
 static void
-free_owned_fds (gpointer data)
+dmabuf_texture_released (gpointer buffer)
 {
-  PlaneFileDescriptors *owned_fds = data;
-
-  for (int i = 0; i < owned_fds->n_planes; i++)
-    close (owned_fds->fd[i]);
-
-  g_free (owned_fds);
+  /* GDK can drop its final reference on a renderer thread. Casilda
+   * dispatches its Wayland server on the default main context. */
+  if (g_main_context_is_owner (g_main_context_default ()))
+    wlr_buffer_unlock (buffer);
+  else
+    g_idle_add_full (G_PRIORITY_DEFAULT, release_guest_buffer, buffer, NULL);
 }
 
 static inline GdkTexture *
-wlr_dmabuf_buffer_as_gdk (struct wlr_dmabuf_attributes *attrs, pixman_region32_t *damage, GdkTexture *prev)
+wlr_dmabuf_buffer_as_gdk (struct wlr_buffer *buffer, struct wlr_dmabuf_attributes *attrs,
+                          pixman_region32_t *damage, GdkTexture *prev)
 {
   g_autoptr (GdkDmabufTextureBuilder) builder = gdk_dmabuf_texture_builder_new ();
   g_autoptr (GError) error = NULL;
-  PlaneFileDescriptors *owned_fds = g_new0 (PlaneFileDescriptors, 1);
-  owned_fds->n_planes = attrs->n_planes;
 
   gdk_dmabuf_texture_builder_set_width (builder, attrs->width);
   gdk_dmabuf_texture_builder_set_height (builder, attrs->height);
@@ -232,7 +233,7 @@ wlr_dmabuf_buffer_as_gdk (struct wlr_dmabuf_attributes *attrs, pixman_region32_t
 
   for (int i = 0; i < attrs->n_planes; i++)
     {
-      gdk_dmabuf_texture_builder_set_fd (builder, i, owned_fds->fd[i] = dup(attrs->fd[i]));
+      gdk_dmabuf_texture_builder_set_fd (builder, i, attrs->fd[i]);
       gdk_dmabuf_texture_builder_set_offset (builder, i, attrs->offset[i]);
       gdk_dmabuf_texture_builder_set_stride (builder, i, attrs->stride[i]);
     }
@@ -246,11 +247,16 @@ wlr_dmabuf_buffer_as_gdk (struct wlr_dmabuf_attributes *attrs, pixman_region32_t
       cairo_region_destroy (region);
     }
 
-  GdkTexture *result = gdk_dmabuf_texture_builder_build (builder, free_owned_fds, owned_fds, &error);
+  /* Duplicating plane fds only keeps the storage alive. The guest must
+   * also wait to reuse its pixels until the host releases the wl_buffer.
+   * GDK retains the texture for that interval, and the wlroots lock owns
+   * both the plane fds and the guest's buffer-release notification. */
+  wlr_buffer_lock (buffer);
+  GdkTexture *result = gdk_dmabuf_texture_builder_build (builder, dmabuf_texture_released, buffer, &error);
   if (error)
     {
       g_warning ("Failed to import dmabuf texture: %s", error->message);
-      free_owned_fds (owned_fds);
+      wlr_buffer_unlock (buffer);
     }
   return result;
 }
@@ -393,7 +399,7 @@ casilda_buffer_texture_from_wlr (struct wlr_buffer *buffer, pixman_region32_t *d
   struct wlr_dmabuf_attributes dmabuf_attrs;
 
   if (wlr_buffer_get_dmabuf (buffer, &dmabuf_attrs))
-    return wlr_dmabuf_buffer_as_gdk (&dmabuf_attrs, damage, prev);
+    return wlr_dmabuf_buffer_as_gdk (buffer, &dmabuf_attrs, damage, prev);
 #endif
 
   struct wlr_shm_attributes shm_attrs;
