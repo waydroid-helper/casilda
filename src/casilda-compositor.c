@@ -1318,7 +1318,14 @@ casilda_compositor_handle_pointer_motion (CasildaCompositorPrivate *priv, gdoubl
       if (surface)
         {
           uint32_t time = gtk_event_controller_get_current_event_time (priv->motion_controller);
+          gboolean entering = priv->seat->pointer_state.focused_surface != surface;
           wlr_seat_pointer_notify_enter (priv->seat, surface, sx, sy);
+
+          /* Waydroid only reads coordinates on motion. Invalidate wlroots'
+           * cached coordinates after enter so it sends the first motion even
+           * when GTK switches the pointer target under a stationary mouse. */
+          if (entering && priv->seat->pointer_state.focused_surface == surface)
+            wlr_seat_pointer_warp (priv->seat, -1, -1);
           wlr_seat_pointer_notify_motion (priv->seat, time, sx, sy);
         }
       else
@@ -1382,6 +1389,11 @@ on_scroll_controller_scroll (GtkEventControllerScroll *self,
       ddx = dx * WLR_POINTER_AXIS_DISCRETE_STEP;
       ddy = dy * WLR_POINTER_AXIS_DISCRETE_STEP;
       source = WL_POINTER_AXIS_SOURCE_WHEEL;
+
+      /* GTK counts wheel detents. Waydroid reads wl_pointer.axis in units
+       * of 10 per detent. Keep the discrete v120 values and touchpad units. */
+      dx *= 10.0;
+      dy *= 10.0;
     }
   /* Leave discrete values at 0 otherwise, wlroots interprets non-zero as specifically discrete events */
 
