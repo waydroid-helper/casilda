@@ -65,3 +65,33 @@ enum wl_data_device_manager_dnd_action casilda_data_source_dnd_action_from_gdk (
 
 G_GNUC_INTERNAL
 GdkContentProvider *casilda_content_provider_new (struct wlr_data_source *source);
+
+/* casilda-pointer.c */
+
+typedef struct _CasildaPointerBridge CasildaPointerBridge;
+
+#ifdef GDK_WINDOWING_WAYLAND
+G_GNUC_INTERNAL
+CasildaPointerBridge *casilda_pointer_bridge_new (GtkWidget         *widget,
+                                                  struct wl_display *display,
+                                                  struct wlr_seat   *seat);
+
+G_GNUC_INTERNAL
+void casilda_pointer_bridge_free (CasildaPointerBridge *bridge);
+
+G_GNUC_INTERNAL
+void casilda_pointer_bridge_motion (CasildaPointerBridge *bridge, double x, double y, double ratio);
+
+G_GNUC_INTERNAL
+void casilda_pointer_bridge_refresh (CasildaPointerBridge *bridge);
+
+G_GNUC_INTERNAL
+gboolean casilda_pointer_bridge_filter_motion (CasildaPointerBridge *bridge, double *x, double *y);
+
+#else
+#define casilda_pointer_bridge_new(widget, display, seat) NULL
+#define casilda_pointer_bridge_free g_free
+#define casilda_pointer_bridge_motion(bridge, x, y, ratio) ((void) 0)
+#define casilda_pointer_bridge_refresh(bridge) ((void) 0)
+#define casilda_pointer_bridge_filter_motion(bridge, x, y) FALSE
+#endif

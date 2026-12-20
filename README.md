@@ -23,6 +23,13 @@ for its embedded Android window. It is based on
 viewports, keyboard focus and clipboard selection, monitor refresh rates, and
 DMA-BUF presentation for Waydroid.
 
+On a Wayland desktop, Casilda exposes relative pointer motion and pointer
+constraints to embedded clients when the host compositor supports the
+corresponding protocol. Clients such as XtMapper can lock the pointer for
+mouse look. The widget must receive both pointer and keyboard focus.
+Moving focus elsewhere releases the lock. Applications should use only one
+input mapper at a time.
+
 ```sh
 git clone https://github.com/waydroid-helper/casilda.git
 cd casilda
@@ -34,6 +41,7 @@ git remote add upstream https://gitlab.gnome.org/jpu/casilda.git
 * [Meson](http://mesonbuild.com) build system
 * [GTK](http://www.gtk.org) Version 4
 * wlroots - Library to create Wayland compositors
+* Wayland client and server libraries, wayland-scanner and wayland-protocols
 
 
 ## Manual installation

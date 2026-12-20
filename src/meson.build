@@ -5,8 +5,15 @@ casilda_sources = [
   'casilda-compositor.c',
   'casilda-content-provider.c',
   'casilda-data-source.c',
+  'casilda-pointer.c',
   'casilda-wayland-source.c',
 ]
+
+# Casilda is also a Wayland client when forwarding input from the GTK window.
+pointer_protocols = wl_mod.scan_xml(
+  wl_mod.find_protocol('relative-pointer', state: 'unstable', version: 1),
+  wl_mod.find_protocol('pointer-constraints', state: 'unstable', version: 1),
+)
 
 casilda_headers = [
   'casilda.h',
@@ -34,6 +41,7 @@ casilda_deps = [
   wlroots_dep,
   xkbcommon,
   wayland_server_dep,
+  wayland_client_dep,
   pixman_dep
 ]
 
@@ -47,7 +55,8 @@ endif
 # https://mesonbuild.com/Reference-manual_functions.html#shared_library_version
 casilda_lib = shared_library('casilda-' + api_version,
   sources: [
-    casilda_sources
+    casilda_sources,
+    pointer_protocols,
   ],
   version: api_version,
   soversion: api_version.split('.')[0],

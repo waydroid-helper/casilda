@@ -263,6 +263,7 @@ typedef struct
 
   /* Extra input */
   struct wlr_pointer_gestures_v1 *pointer_gestures;
+  CasildaPointerBridge *pointer_bridge;
 
   /* wlr interfaces */
   struct wlr_backend_impl backend_impl;
@@ -297,7 +298,7 @@ typedef struct
 
   /* Virtual Seat */
   struct wlr_seat   *seat;
-  struct wl_listener request_cursor;
+  struct wl_listener pointer_focus;
   struct wl_listener request_set_selection;
 
   struct wl_listener on_request_cursor;
@@ -662,6 +663,36 @@ casilda_compositor_snapshot_popup (CasildaCompositorPopup *popup, SnapshotData *
 }
 
 
+static inline gboolean
+casilda_compositor_is_scrollable (CasildaCompositorPrivate *priv)
+{
+  return priv->adjustment[GTK_ORIENTATION_HORIZONTAL] && priv->adjustment[GTK_ORIENTATION_VERTICAL];
+}
+
+/* Some full-output overlays (including XtMapper) fix both min and max
+ * size to Android's physical display pixels, with no buffer scale. Only fit
+ * this exact case in a non-scrollable viewport. Ordinary windows, including
+ * clients already using buffer scale or viewporter, use logical coordinates. */
+static double
+toplevel_pixel_ratio (CasildaCompositorToplevel *toplevel)
+{
+  CasildaCompositorPrivate *priv = toplevel->priv;
+  struct wlr_xdg_toplevel *xdg = toplevel->xdg_toplevel;
+  const struct wlr_xdg_toplevel_state *state = &xdg->current;
+  const struct wlr_box *box = &xdg->base->geometry;
+
+  if (priv->scale <= 1 || xdg->parent || toplevel->x || toplevel->y ||
+      casilda_compositor_is_scrollable (priv) ||
+      xdg->base->surface->current.scale != 1 ||
+      xdg->base->surface->current.viewport.has_src || xdg->base->surface->current.viewport.has_dst ||
+      state->min_width != box->width || state->max_width != box->width ||
+      state->min_height != box->height || state->max_height != box->height ||
+      box->width != priv->output.width || box->height != priv->output.height)
+    return 1.0;
+
+  return priv->scale;
+}
+
 static void
 casilda_compositor_snapshot_toplevel (CasildaCompositorToplevel *toplevel, SnapshotData *data)
 {
@@ -670,6 +701,13 @@ casilda_compositor_snapshot_toplevel (CasildaCompositorToplevel *toplevel, Snaps
 
   if (!toplevel->xdg_toplevel || xdg_surface_get_data (toplevel->xdg_toplevel->base, &surface, &tbox))
     return;
+
+  double ratio = toplevel_pixel_ratio (toplevel);
+  if (ratio != 1.0)
+    {
+      gtk_snapshot_save (data->snapshot);
+      gtk_snapshot_scale (data->snapshot, 1.0 / ratio, 1.0 / ratio);
+    }
 
   gboolean has_transient = toplevel->toplevels != NULL;
 
@@ -701,15 +739,12 @@ casilda_compositor_snapshot_toplevel (CasildaCompositorToplevel *toplevel, Snaps
   if (has_transient)
     gtk_snapshot_pop (data->snapshot);
 
+  if (ratio != 1.0)
+    gtk_snapshot_restore (data->snapshot);
+
   /* Recurse toplevel transient windows */
   for (GList *l = toplevel->toplevels; l; l = g_list_next (l))
     casilda_compositor_snapshot_toplevel (l->data, data);
-}
-
-static inline gboolean
-casilda_compositor_is_scrollable (CasildaCompositorPrivate *priv)
-{
-  return priv->adjustment[GTK_ORIENTATION_HORIZONTAL] && priv->adjustment[GTK_ORIENTATION_VERTICAL];
 }
 
 static void
@@ -883,6 +918,7 @@ casilda_compositor_size_allocate (GtkWidget *widget, int w, int h, G_GNUC_UNUSED
     }
 
   casilda_compositor_set_output_resolution (priv, output_width, output_height);
+  casilda_pointer_bridge_refresh (priv->pointer_bridge);
 
   /* Resize maximized/fullscreen windows */
   for (GList *l = priv->toplevels; l; l = g_list_next (l))
@@ -919,6 +955,16 @@ casilda_compositor_reset_cursor (CasildaCompositorPrivate *priv)
 
   g_clear_object (&priv->cursor_gdk_cursor);
   g_clear_object (&priv->cursor_gdk_texture);
+}
+
+static void
+on_pointer_focus_changed (struct wl_listener *listener, G_GNUC_UNUSED void *data)
+{
+  CasildaCompositorPrivate *priv = wl_container_of (listener, priv, pointer_focus);
+
+  /* A client that hid the cursor can unmap or exit without restoring it. */
+  casilda_compositor_cursor_handler_remove (priv);
+  casilda_compositor_reset_cursor (priv);
 }
 
 static void
@@ -963,8 +1009,9 @@ get_toplevel_from_popup_at_pointer (CasildaCompositorToplevel *toplevel,
         return toplevel;
     }
 
-  double psx = priv->pointer_x - popup_x + geo.x;
-  double psy = priv->pointer_y - popup_y + geo.y;
+  double ratio = toplevel_pixel_ratio (toplevel);
+  double psx = priv->pointer_x * ratio - popup_x + geo.x;
+  double psy = priv->pointer_y * ratio - popup_y + geo.y;
 
   struct wlr_surface *s = wlr_surface_surface_at (xdg_surface->surface, psx, psy, sx, sy);
 
@@ -1008,8 +1055,9 @@ get_toplevel_at_pointer (CasildaCompositorToplevel *toplevel,
     }
 
   struct wlr_box box = xdg_surface->geometry;
-  double tsx = priv->pointer_x - toplevel->x + box.x;
-  double tsy = priv->pointer_y - toplevel->y + box.y;
+  double ratio = toplevel_pixel_ratio (toplevel);
+  double tsx = priv->pointer_x * ratio - toplevel->x + box.x;
+  double tsy = priv->pointer_y * ratio - toplevel->y + box.y;
 
   struct wlr_surface *s = wlr_surface_surface_at (xdg_surface->surface, tsx, tsy, sx, sy);
 
@@ -1268,6 +1316,9 @@ casilda_compositor_handle_pointer_motion (CasildaCompositorPrivate *priv, gdoubl
 
   casilda_compositor_get_scroll_offset (priv, &x_offset, &y_offset);
 
+  if (casilda_pointer_bridge_filter_motion (priv->pointer_bridge, &x, &y))
+    return;
+
   /* Clamp pointer to widget coordinates */
   x = CLAMP (x, 0, gtk_widget_get_width (priv->self));
   y = CLAMP (y, 0, gtk_widget_get_height (priv->self));
@@ -1312,10 +1363,7 @@ casilda_compositor_handle_pointer_motion (CasildaCompositorPrivate *priv, gdoubl
 
       toplevel = casilda_compositor_get_toplevel_at_pointer (priv, &surface, &sx, &sy);
 
-      if (!toplevel)
-        casilda_compositor_reset_cursor (priv);
-
-      if (surface)
+      if (toplevel && surface)
         {
           uint32_t time = gtk_event_controller_get_current_event_time (priv->motion_controller);
           gboolean entering = priv->seat->pointer_state.focused_surface != surface;
@@ -1327,12 +1375,32 @@ casilda_compositor_handle_pointer_motion (CasildaCompositorPrivate *priv, gdoubl
           if (entering && priv->seat->pointer_state.focused_surface == surface)
             wlr_seat_pointer_warp (priv->seat, -1, -1);
           wlr_seat_pointer_notify_motion (priv->seat, time, sx, sy);
+          casilda_pointer_bridge_motion (priv->pointer_bridge, x, y, toplevel_pixel_ratio (toplevel));
         }
       else
         {
           wlr_seat_pointer_clear_focus (priv->seat);
         }
     }
+}
+
+/* A newly mapped overlay can cover a stationary pointer. Update focus
+ * immediately so a keyboard shortcut works before the next mouse motion.
+ * Respect GTK targeting and any in-progress button grab. */
+static void
+casilda_compositor_repick_pointer (CasildaCompositorPrivate *priv)
+{
+  int offset_x, offset_y;
+
+  if (!priv->motion_controller || priv->seat->pointer_state.button_count || priv->drag ||
+      !gtk_widget_get_mapped (priv->self) || !gtk_widget_get_can_target (priv->self) ||
+      !gtk_widget_is_sensitive (priv->self) ||
+      !gtk_event_controller_motion_contains_pointer (GTK_EVENT_CONTROLLER_MOTION (priv->motion_controller)))
+    return;
+
+  casilda_compositor_get_scroll_offset (priv, &offset_x, &offset_y);
+  casilda_compositor_handle_pointer_motion (priv, priv->pointer_x - offset_x, priv->pointer_y - offset_y);
+  wlr_seat_pointer_notify_frame (priv->seat);
 }
 
 static void
@@ -1841,7 +1909,11 @@ on_seat_request_cursor (struct wl_listener *listener, void *data)
     return;
 
   if (!surface)
-    return;
+    {
+      casilda_compositor_cursor_handler_remove (priv);
+      gtk_widget_set_cursor_from_name (priv->self, "none");
+      return;
+    }
 
   priv->hotspot_x = event->hotspot_x;
   priv->hotspot_y = event->hotspot_y;
@@ -1959,6 +2031,9 @@ static void
 casilda_pointer_mode_init (CasildaCompositorPrivate *priv)
 {
   wlr_pointer_init (&priv->pointer, NULL, "Casilda-pointer");
+
+  priv->pointer_focus.notify = on_pointer_focus_changed;
+  wl_signal_add (&priv->seat->pointer_state.events.focus_change, &priv->pointer_focus);
 
   priv->on_request_cursor.notify = on_seat_request_cursor;
   wl_signal_add (&priv->seat->events.request_set_cursor,
@@ -2244,6 +2319,13 @@ on_drop_target_drag_motion (G_GNUC_UNUSED GtkDropTargetAsync *target,
 }
 
 static void
+on_pointer_target_changed (G_GNUC_UNUSED GObject *object, G_GNUC_UNUSED GParamSpec *pspec,
+                           CasildaCompositorPrivate *priv)
+{
+  casilda_pointer_bridge_refresh (priv->pointer_bridge);
+}
+
+static void
 casilda_compositor_constructed (GObject *object)
 {
   CasildaCompositorPrivate *priv = GET_PRIVATE (object);
@@ -2274,6 +2356,9 @@ casilda_compositor_constructed (GObject *object)
   casilda_compositor_output_init (priv);
   casilda_pointer_mode_init (priv);
   casilda_compositor_keyboard_init (priv);
+  priv->pointer_bridge = casilda_pointer_bridge_new (priv->self, priv->wl_display, priv->seat);
+  g_signal_connect (object, "notify::can-target", G_CALLBACK (on_pointer_target_changed), priv);
+  g_signal_connect (object, "notify::has-focus", G_CALLBACK (on_pointer_target_changed), priv);
   casilda_compositor_reset_pointer_mode (priv);
 
   /* Setup Drop target to track events during a DnD operation */
@@ -2302,6 +2387,7 @@ casilda_compositor_dispose (GObject *object)
 {
   CasildaCompositorPrivate *priv = GET_PRIVATE (object);
 
+  g_clear_pointer (&priv->pointer_bridge, casilda_pointer_bridge_free);
   g_clear_object (&priv->motion_controller);
   g_clear_object (&priv->scroll_controller);
   g_clear_object (&priv->touchpad_gesture_controller);
@@ -2338,6 +2424,7 @@ casilda_compositor_finalize (GObject *object)
   wl_list_remove (&priv->request_set_shape.link);
   wl_list_remove (&priv->request_start_drag.link);
 
+  wl_list_remove (&priv->pointer_focus.link);
   wl_list_remove (&priv->on_request_cursor.link);
 
   casilda_compositor_cursor_handler_remove (priv);
@@ -2492,6 +2579,15 @@ casilda_compositor_realize (GtkWidget *widget)
 }
 
 static void
+casilda_compositor_unmap (GtkWidget *widget)
+{
+  CasildaCompositorPrivate *priv = GET_PRIVATE (widget);
+
+  wlr_seat_pointer_clear_focus (priv->seat);
+  GTK_WIDGET_CLASS (casilda_compositor_parent_class)->unmap (widget);
+}
+
+static void
 casilda_compositor_unrealize (GtkWidget *widget)
 {
   CasildaCompositorPrivate *priv = GET_PRIVATE (widget);
@@ -2523,6 +2619,10 @@ casilda_compositor_state_flags_changed (GtkWidget *widget, GtkStateFlags previou
 {
   GTK_WIDGET_CLASS (casilda_compositor_parent_class)->state_flags_changed (widget, previous_state_flags);
 
+  CasildaCompositorPrivate *priv = GET_PRIVATE (widget);
+  if ((previous_state_flags ^ gtk_widget_get_state_flags (widget)) & GTK_STATE_FLAG_INSENSITIVE)
+    casilda_pointer_bridge_refresh (priv->pointer_bridge);
+
   /* Disable Drop state as user feedback will be provided by the embedded client */
   if (gtk_widget_get_state_flags (widget) & GTK_STATE_FLAG_DROP_ACTIVE)
     gtk_widget_unset_state_flags (widget, GTK_STATE_FLAG_DROP_ACTIVE);
@@ -2544,6 +2644,7 @@ casilda_compositor_class_init (CasildaCompositorClass *klass)
   widget_class->size_allocate = casilda_compositor_size_allocate;
   widget_class->realize = casilda_compositor_realize;
   widget_class->unrealize = casilda_compositor_unrealize;
+  widget_class->unmap = casilda_compositor_unmap;
   widget_class->state_flags_changed = casilda_compositor_state_flags_changed;
 
   /* GtkScrollable implementation */
@@ -2799,6 +2900,7 @@ xdg_toplevel_map (struct wl_listener *listener, G_GNUC_UNUSED void *data)
    * activate the surface. Wayland delivers the selection to the seat's
    * keyboard client, including clients that receive input through Android. */
   casilda_compositor_focus_toplevel (toplevel, xdg_toplevel->base->surface);
+  casilda_compositor_repick_pointer (priv);
 
   casilda_compositor_queue_draw (toplevel->priv);
 }
@@ -2824,6 +2926,13 @@ xdg_toplevel_unmap (struct wl_listener *listener, G_GNUC_UNUSED void *data)
     }
   else
     priv->toplevels = g_list_remove (priv->toplevels, toplevel);
+
+  struct wlr_surface *pointer = priv->seat->pointer_state.focused_surface;
+  if (pointer && wlr_surface_get_root_surface (pointer) == xdg_toplevel->base->surface)
+    {
+      wlr_seat_pointer_clear_focus (priv->seat);
+      casilda_compositor_repick_pointer (priv);
+    }
 
   /* Clipboard utilities can briefly map their own toplevel. Return the
    * seat to the frontmost remaining window when its focused surface goes
@@ -2960,8 +3069,6 @@ static void
 xdg_toplevel_destroy (struct wl_listener *listener, G_GNUC_UNUSED void *data)
 {
   CasildaCompositorToplevel *toplevel = wl_container_of (listener, toplevel, destroy);
-
-  casilda_compositor_cursor_handler_remove(toplevel->priv);
 
   wl_list_remove (&toplevel->map.link);
   wl_list_remove (&toplevel->unmap.link);
@@ -3296,8 +3403,11 @@ server_request_set_shape (struct wl_listener *listener, void *data)
   CasildaCompositorPrivate *priv = wl_container_of (listener, priv, request_set_shape);
   struct wlr_cursor_shape_manager_v1_request_set_shape_event *event = data;
 
-  /* Set cursor from name */
-  gtk_widget_set_cursor_from_name (priv->self, wlr_cursor_shape_v1_name(event->shape));
+  if (event->seat_client != priv->seat->pointer_state.focused_client)
+    return;
+
+  casilda_compositor_cursor_handler_remove (priv);
+  gtk_widget_set_cursor_from_name (priv->self, wlr_cursor_shape_v1_name (event->shape));
 }
 
 static void
