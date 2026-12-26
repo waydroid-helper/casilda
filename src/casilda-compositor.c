@@ -1596,6 +1596,14 @@ casilda_compositor_seat_pointer_notify (CasildaCompositorPrivate    *priv,
     {
       wl_button = BTN_RIGHT;
     }
+  else if (button == 8)
+    {
+      wl_button = BTN_SIDE;
+    }
+  else if (button == 9)
+    {
+      wl_button = BTN_EXTRA;
+    }
   else
     {
       g_warning ("%s unknown button %u", __func__, button);
