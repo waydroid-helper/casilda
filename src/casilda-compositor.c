@@ -230,9 +230,9 @@ typedef struct
   /* Event controllers */
   GtkEventController *motion_controller;
   GtkEventController *scroll_controller;
-  GtkEventController *touchpad_gesture_controller;
+  GtkEventController *pointer_controller;
   GtkEventController *key_controller;
-  GtkGesture         *click_gesture;
+  GtkGesture         *touch_gesture;
   GdkDevice          *gkeyboard;
   GdkDevice          *gpointer;
 
@@ -1576,10 +1576,11 @@ casilda_compositor_focus_toplevel (CasildaCompositorToplevel *toplevel,
 
 static void
 casilda_compositor_seat_pointer_notify (CasildaCompositorPrivate    *priv,
-                                        gint                         button,
+                                        uint32_t                     time_msec,
+                                        guint                        button,
                                         enum wl_pointer_button_state state)
 {
-  uint32_t time_msec, wl_button;
+  uint32_t wl_button;
   struct wlr_surface *surface = NULL;
   CasildaCompositorToplevel *toplevel;
   double sx, sy;
@@ -1610,7 +1611,8 @@ casilda_compositor_seat_pointer_notify (CasildaCompositorPrivate    *priv,
       return;
     }
 
-  time_msec = gtk_event_controller_get_current_event_time (GTK_EVENT_CONTROLLER (priv->click_gesture));
+  if (state == WL_POINTER_BUTTON_STATE_PRESSED)
+    gtk_widget_grab_focus (priv->self);
 
   wlr_seat_pointer_notify_button (priv->seat, time_msec, wl_button, state);
   wlr_seat_pointer_notify_frame (priv->seat);
@@ -1624,28 +1626,25 @@ casilda_compositor_seat_pointer_notify (CasildaCompositorPrivate    *priv,
 }
 
 static void
-on_click_gesture_pressed (G_GNUC_UNUSED GtkGestureClick *self,
-                          G_GNUC_UNUSED gint        n_press,
-                          G_GNUC_UNUSED gdouble     x,
-                          G_GNUC_UNUSED gdouble     y,
+on_touch_gesture_pressed (GtkGestureClick           *self,
+                          G_GNUC_UNUSED gint         n_press,
+                          G_GNUC_UNUSED gdouble      x,
+                          G_GNUC_UNUSED gdouble      y,
                           CasildaCompositorPrivate *priv)
 {
-  gint button = gtk_gesture_single_get_current_button (GTK_GESTURE_SINGLE (self));
-
-  gtk_widget_grab_focus (priv->self);
-  casilda_compositor_seat_pointer_notify (priv, button, WL_POINTER_BUTTON_STATE_PRESSED);
+  uint32_t time_msec = gtk_event_controller_get_current_event_time (GTK_EVENT_CONTROLLER (self));
+  casilda_compositor_seat_pointer_notify (priv, time_msec, GDK_BUTTON_PRIMARY, WL_POINTER_BUTTON_STATE_PRESSED);
 }
 
 static void
-on_click_gesture_released (G_GNUC_UNUSED GtkGestureClick *self,
-                           G_GNUC_UNUSED gint        n_press,
-                           G_GNUC_UNUSED gdouble     x,
-                           G_GNUC_UNUSED gdouble     y,
+on_touch_gesture_released (GtkGestureClick           *self,
+                           G_GNUC_UNUSED gint         n_press,
+                           G_GNUC_UNUSED gdouble      x,
+                           G_GNUC_UNUSED gdouble      y,
                            CasildaCompositorPrivate *priv)
 {
-  gint button = gtk_gesture_single_get_current_button (GTK_GESTURE_SINGLE (self));
-
-  casilda_compositor_seat_pointer_notify (priv, button, WL_POINTER_BUTTON_STATE_RELEASED);
+  uint32_t time_msec = gtk_event_controller_get_current_event_time (GTK_EVENT_CONTROLLER (self));
+  casilda_compositor_seat_pointer_notify (priv, time_msec, GDK_BUTTON_PRIMARY, WL_POINTER_BUTTON_STATE_RELEASED);
 }
 
 static void
@@ -1760,14 +1759,24 @@ on_touchpad_hold_event (GdkEvent                   *event,
 }
 
 static gboolean
-on_touchpad_gesture_controller_event (GtkEventControllerLegacy   *self,
-                                      GdkEvent                   *event,
-                                      CasildaCompositorPrivate   *priv)
+on_pointer_controller_event (GtkEventControllerLegacy *self,
+                             GdkEvent                 *event,
+                             CasildaCompositorPrivate *priv)
 {
   uint32_t time_msec = gtk_event_controller_get_current_event_time (GTK_EVENT_CONTROLLER (self));
 
   switch (gdk_event_get_event_type (event))
     {
+    /* GTK can cancel a click gesture between press and release when
+     * focus changes. Forward the actual button events to the seat. */
+    case GDK_BUTTON_PRESS:
+      casilda_compositor_seat_pointer_notify (priv, time_msec, gdk_button_event_get_button (event),
+                                              WL_POINTER_BUTTON_STATE_PRESSED);
+      return TRUE;
+    case GDK_BUTTON_RELEASE:
+      casilda_compositor_seat_pointer_notify (priv, time_msec, gdk_button_event_get_button (event),
+                                              WL_POINTER_BUTTON_STATE_RELEASED);
+      return TRUE;
     case GDK_TOUCHPAD_SWIPE:
       on_touchpad_swipe_event (event, time_msec, gdk_touchpad_event_get_gesture_phase (event), priv);
       return TRUE;
@@ -2049,10 +2058,10 @@ casilda_pointer_mode_init (CasildaCompositorPrivate *priv)
 
   priv->motion_controller = gtk_event_controller_motion_new ();
   priv->scroll_controller = gtk_event_controller_scroll_new (GTK_EVENT_CONTROLLER_SCROLL_BOTH_AXES);
-  priv->touchpad_gesture_controller = gtk_event_controller_legacy_new ();
-  gtk_event_controller_set_propagation_phase (GTK_EVENT_CONTROLLER (priv->touchpad_gesture_controller), GTK_PHASE_BUBBLE);
-  priv->click_gesture = gtk_gesture_click_new ();
-  gtk_gesture_single_set_button (GTK_GESTURE_SINGLE (priv->click_gesture), 0);
+  priv->pointer_controller = gtk_event_controller_legacy_new ();
+  gtk_event_controller_set_propagation_phase (GTK_EVENT_CONTROLLER (priv->pointer_controller), GTK_PHASE_BUBBLE);
+  priv->touch_gesture = gtk_gesture_click_new ();
+  gtk_gesture_single_set_touch_only (GTK_GESTURE_SINGLE (priv->touch_gesture), TRUE);
 
   g_signal_connect (priv->motion_controller, "enter",
                     G_CALLBACK (on_motion_controller_enter),
@@ -2074,26 +2083,26 @@ casilda_pointer_mode_init (CasildaCompositorPrivate *priv)
                     G_CALLBACK (on_scroll_controller_scroll_end),
                     priv);
 
-  g_signal_connect (priv->touchpad_gesture_controller, "event",
-                    G_CALLBACK (on_touchpad_gesture_controller_event),
+  g_signal_connect (priv->pointer_controller, "event",
+                    G_CALLBACK (on_pointer_controller_event),
                     priv);
 
-  g_signal_connect (priv->click_gesture, "pressed",
-                    G_CALLBACK (on_click_gesture_pressed),
+  g_signal_connect (priv->touch_gesture, "pressed",
+                    G_CALLBACK (on_touch_gesture_pressed),
                     priv);
-  g_signal_connect (priv->click_gesture, "released",
-                    G_CALLBACK (on_click_gesture_released),
+  g_signal_connect (priv->touch_gesture, "released",
+                    G_CALLBACK (on_touch_gesture_released),
                     priv);
 
   gtk_widget_add_controller (priv->self, priv->motion_controller);
   gtk_widget_add_controller (priv->self, priv->scroll_controller);
-  gtk_widget_add_controller (priv->self, priv->touchpad_gesture_controller);
-  gtk_widget_add_controller (priv->self, GTK_EVENT_CONTROLLER (priv->click_gesture));
+  gtk_widget_add_controller (priv->self, GTK_EVENT_CONTROLLER (priv->touch_gesture));
+  gtk_widget_add_controller (priv->self, priv->pointer_controller);
 
   g_object_ref (priv->motion_controller);
   g_object_ref (priv->scroll_controller);
-  g_object_ref (priv->touchpad_gesture_controller);
-  g_object_ref (priv->click_gesture);
+  g_object_ref (priv->pointer_controller);
+  g_object_ref (priv->touch_gesture);
 }
 
 static struct xkb_keymap *
@@ -2228,7 +2237,7 @@ on_drop_target_accept (G_GNUC_UNUSED GtkDropTargetAsync       *target,
 }
 
 static gboolean
-on_drop_target_drop (G_GNUC_UNUSED GtkDropTargetAsync *target,
+on_drop_target_drop (GtkDropTargetAsync               *target,
                      GdkDrop                          *drop,
                      G_GNUC_UNUSED double              x,
                      G_GNUC_UNUSED double              y,
@@ -2250,7 +2259,8 @@ on_drop_target_drop (G_GNUC_UNUSED GtkDropTargetAsync *target,
 
       /* The real button release was consumed by Gtk so we need to fake a button release event */
       casilda_compositor_handle_pointer_motion (priv, x, y);
-      casilda_compositor_seat_pointer_notify (priv, 1, WL_POINTER_BUTTON_STATE_RELEASED);
+      uint32_t time_msec = gtk_event_controller_get_current_event_time (GTK_EVENT_CONTROLLER (target));
+      casilda_compositor_seat_pointer_notify (priv, time_msec, GDK_BUTTON_PRIMARY, WL_POINTER_BUTTON_STATE_RELEASED);
     }
 
   return action != GDK_ACTION_NONE;
@@ -2398,9 +2408,9 @@ casilda_compositor_dispose (GObject *object)
   g_clear_pointer (&priv->pointer_bridge, casilda_pointer_bridge_free);
   g_clear_object (&priv->motion_controller);
   g_clear_object (&priv->scroll_controller);
-  g_clear_object (&priv->touchpad_gesture_controller);
+  g_clear_object (&priv->pointer_controller);
   g_clear_object (&priv->key_controller);
-  g_clear_object (&priv->click_gesture);
+  g_clear_object (&priv->touch_gesture);
   g_clear_object (&priv->adjustment[GTK_ORIENTATION_HORIZONTAL]);
   g_clear_object (&priv->adjustment[GTK_ORIENTATION_VERTICAL]);
   g_clear_object (&priv->gkeyboard);
@@ -2761,7 +2771,7 @@ casilda_compositor_drag_end (CasildaCompositorPrivate *priv, gboolean success)
   gdk_drag_drop_done (priv->drag, success);
   g_clear_object (&priv->drag);
 
-  casilda_compositor_seat_pointer_notify (priv, 1, WL_POINTER_BUTTON_STATE_RELEASED);
+  casilda_compositor_seat_pointer_notify (priv, GDK_CURRENT_TIME, GDK_BUTTON_PRIMARY, WL_POINTER_BUTTON_STATE_RELEASED);
 
   wlr_seat_pointer_clear_focus (priv->seat);
 }
